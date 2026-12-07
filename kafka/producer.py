@@ -19,6 +19,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from confluent_kafka import KafkaException, Producer
 from confluent_kafka.schema_registry import (
@@ -84,9 +85,18 @@ def write_ca_cert() -> Path:
 
 
 def build_registry_client() -> SchemaRegistryClient:
-    conf: dict[str, Any] = {"url": required_env("KARAPACE_URL")}
-    username = os.environ.get("KARAPACE_USERNAME", "").strip()
-    password = os.environ.get("KARAPACE_PASSWORD", "").strip()
+    raw_url = required_env("KARAPACE_URL")
+    parsed = urlsplit(raw_url)
+    host = parsed.hostname or ""
+    netloc = host if parsed.port is None else f"{host}:{parsed.port}"
+    url = urlunsplit(
+        (parsed.scheme or "https", netloc, parsed.path, parsed.query, parsed.fragment)
+    )
+
+    username = os.environ.get("KARAPACE_USERNAME", "").strip() or (parsed.username or "")
+    password = os.environ.get("KARAPACE_PASSWORD", "").strip() or (parsed.password or "")
+
+    conf: dict[str, Any] = {"url": url}
     if username and password:
         conf["basic.auth.user.info"] = f"{username}:{password}"
     return SchemaRegistryClient(conf)
