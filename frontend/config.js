@@ -9,5 +9,6 @@ window.SELFHEAL_CONFIG = {
   TINYBIRD_TOKEN: "__TINYBIRD_TOKEN__",
   MTTR_ENDPOINT: "/v0/pipes/mttr_trend.json",
   POLICY_AUDIT_ENDPOINT: "/v0/pipes/policy_audit.json",
+  STAGE_COUNTS_ENDPOINT: "/v0/pipes/stage_counts.json",
   REFRESH_MS: 60000
 };

@@ -260,34 +260,54 @@
     });
   }
 
-  function renderCounts(rows, auditRows, totals) {
-    var counts = {
-      incident: totals.totalRemediations,
-      triage: totals.totalRemediations,
-      policy: totals.denials + totals.approvals,
-      remediation: totals.totalRemediations
-    };
-    Object.keys(counts).forEach(function (stage) {
-      var node = document.querySelector('[data-count="' + stage + '"]');
-      if (node) {
-        node.textContent = formatNumber(counts[stage]);
-      }
+  function demoStageCounts() {
+    var incidents = 0;
+    demoMttr().forEach(function (row) {
+      incidents += Number(row.remediations) || 0;
     });
-
-    if (auditRows.length === 0) {
-      el.auditFoot.textContent = "Production requires explicit approval.";
-    } else {
-      el.auditFoot.textContent = "Production requires explicit approval. " +
-        auditRows.length + " environment and target pairs audited.";
-    }
+    var approvals = 0;
+    var denials = 0;
+    demoAudit().forEach(function (row) {
+      approvals += Number(row.approvals) || 0;
+      denials += Number(row.denials) || 0;
+    });
+    return [
+      { stage: "incident", events: incidents },
+      { stage: "triage", events: incidents },
+      { stage: "policy", events: approvals + denials },
+      { stage: "remediation", events: incidents }
+    ];
   }
 
-  function apply(rows, auditRows, mode) {
-    var totals = renderKpis(rows, auditRows);
+  function renderCounts(stageRows) {
+    var counts = {};
+    (stageRows || []).forEach(function (row) {
+      counts[String(row.stage)] = Number(row.events) || 0;
+    });
+
+    // Each stage is its own measurement from the stage_counts pipe. A stage with
+    // no row is unknown rather than zero, so it keeps the placeholder.
+    ["incident", "triage", "policy", "remediation"].forEach(function (stage) {
+      var node = document.querySelector('[data-count="' + stage + '"]');
+      if (node) {
+        node.textContent = Object.prototype.hasOwnProperty.call(counts, stage)
+          ? formatNumber(counts[stage])
+          : "--";
+      }
+    });
+  }
+
+  function apply(rows, auditRows, stageRows, mode) {
+    renderKpis(rows, auditRows);
     renderTable(rows);
     renderAudit(auditRows);
     renderDensity(rows);
-    renderCounts(rows, auditRows, totals);
+    renderCounts(stageRows);
+
+    el.auditFoot.textContent = auditRows.length === 0
+      ? "Production requires explicit approval."
+      : "Production requires explicit approval. " +
+        auditRows.length + " environment and target pairs audited.";
 
     el.dataMode.textContent = mode === "live"
       ? "Live data from Tinybird."
@@ -297,24 +317,26 @@
 
   function load() {
     if (isPlaceholder(token)) {
-      apply(demoMttr(), demoAudit(), "demo");
+      apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
       return;
     }
 
     Promise.all([
       fetchPipe(config.MTTR_ENDPOINT || "/v0/pipes/mttr_trend.json"),
-      fetchPipe(config.POLICY_AUDIT_ENDPOINT || "/v0/pipes/policy_audit.json")
+      fetchPipe(config.POLICY_AUDIT_ENDPOINT || "/v0/pipes/policy_audit.json"),
+      fetchPipe(config.STAGE_COUNTS_ENDPOINT || "/v0/pipes/stage_counts.json")
     ]).then(function (results) {
       var rows = results[0] || [];
       var auditRows = results[1] || [];
-      if (rows.length === 0 && auditRows.length === 0) {
-        apply(demoMttr(), demoAudit(), "demo");
+      var stageRows = results[2] || [];
+      if (rows.length === 0 && auditRows.length === 0 && stageRows.length === 0) {
+        apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
         return;
       }
-      apply(rows, auditRows, "live");
+      apply(rows, auditRows, stageRows, "live");
     }).catch(function () {
       // No console error: the dashboard falls back and says so in the UI.
-      apply(demoMttr(), demoAudit(), "demo");
+      apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
     });
   }
 

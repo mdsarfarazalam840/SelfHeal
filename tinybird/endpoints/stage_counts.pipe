@@ -1,0 +1,35 @@
+TOKEN selfheal_dashboard_read READ
+
+DESCRIPTION >
+    One row per pipeline stage with the number of events that reached it. Kafka
+    data sources are append-only, so each stage is deduplicated by event_id
+    before counting. The dashboard timeline renders these counts; it must not
+    infer one stage from another.
+
+NODE stage_events
+SQL >
+    SELECT
+        stage,
+        uniqExact(event_id) AS events
+    FROM (
+        SELECT 'incident' AS stage, event_id FROM incidents WHERE event_id != ''
+        UNION ALL
+        SELECT 'triage' AS stage, event_id FROM plans WHERE event_id != ''
+        UNION ALL
+        SELECT 'policy' AS stage, event_id FROM decisions WHERE event_id != ''
+        UNION ALL
+        SELECT 'remediation' AS stage, event_id FROM remediations WHERE event_id != ''
+    )
+    GROUP BY stage
+
+NODE ordered_stage_counts
+SQL >
+    SELECT
+        stage,
+        events
+    FROM stage_events
+    ORDER BY
+        indexOf(['incident', 'triage', 'policy', 'remediation'], stage),
+        stage
+
+TYPE endpoint

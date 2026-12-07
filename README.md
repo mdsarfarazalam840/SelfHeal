@@ -4,7 +4,7 @@ Event-driven AIOps remediation on permanent free tiers.
 
 Kafka is the immutable event log. Tinybird is the permanent analytical layer.
 Supabase is the queryable current-state store. GitHub Actions is the ephemeral
-execution engine. The dashboard is a static site that reads two Tinybird pipes.
+execution engine. The dashboard is a static site that reads three Tinybird pipes.
 
 ```
 produce-incident.yml
@@ -21,7 +21,8 @@ produce-incident.yml
         v                                                                        |
   consume-remediate.yml (issue comment / runbook PR) -> remediations ------------+
                                                                                  |
-                                    Tinybird pipes: mttr_trend, policy_audit <----+
+                                    Tinybird pipes: mttr_trend, policy_audit,    |
+                                                    stage_counts                 |
                                                                                  |
                                                                                  v
                                                               frontend/ static dashboard
@@ -155,8 +156,8 @@ The connector runs 24/7 inside Tinybird. It is never started from GitHub Actions
 Avro decoding uses `KAFKA_VALUE_FORMAT avro` plus `KAFKA_SCHEMA_REGISTRY_URL` on
 the connection, with the same four subjects the producers register.
 
-Both pipes declare `TOKEN selfheal_dashboard_read READ`, so the deploy creates a
-static read token with both endpoint scopes:
+All three pipes declare `TOKEN selfheal_dashboard_read READ`, so the deploy creates
+a static read token scoped to all three endpoints:
 
 ```bash
 tb --cloud --show-tokens token ls
@@ -164,11 +165,12 @@ tb --cloud --show-tokens token ls
 
 Put that value in `frontend/config.js` as `TINYBIRD_TOKEN`.
 
-Verify both endpoints:
+Verify the endpoints:
 
 ```bash
 curl -s "$TB_HOST/v0/pipes/mttr_trend.json?token=$TB_TOKEN" | head -c 400
 curl -s "$TB_HOST/v0/pipes/policy_audit.json?token=$TB_TOKEN" | head -c 400
+curl -s "$TB_HOST/v0/pipes/stage_counts.json?token=$TB_TOKEN" | head -c 400
 ```
 
 ## 4. GitHub secrets
