@@ -55,16 +55,14 @@ def register_all() -> list[dict]:
             )
             continue
 
-        registered = client.register_schema(
-            subject, Schema(raw, schema_type="AVRO")
-        )
+        client.register_schema(subject, Schema(raw, schema_type="AVRO"))
         latest_after = client.get_latest_version(subject)
         results.append(
             {
                 "topic": topic,
                 "subject": subject,
                 "version": latest_after.version,
-                "schema_id": registered.schema_id,
+                "schema_id": latest_after.schema_id,
                 "status": "registered",
             }
         )
