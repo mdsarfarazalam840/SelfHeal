@@ -57,6 +57,20 @@ def key_shape(key: str | None = None) -> str:
     facts = [f"kind={kind}", f"len={len(key)}"]
     if any(char.isspace() for char in key):
         facts.append("has_whitespace")
+    if "\n" in key:
+        facts.append(f"newlines={key.count(chr(10))}")
+    if "\r" in key:
+        facts.append(f"carriage_returns={key.count(chr(13))}")
+    if " " in key:
+        facts.append(f"spaces={key.count(' ')}")
+    if '"' in key or "'" in key:
+        facts.append("has_quote")
+    if "://" in key:
+        facts.append("has_url_scheme")
+    if "=" in key:
+        facts.append("has_equals")
+    if ":" in key:
+        facts.append("has_colon")
     if "*" in key or "\u2026" in key:
         facts.append("looks_masked")
     return " ".join(facts)
