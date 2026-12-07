@@ -66,6 +66,31 @@ jobs:
             echo "config.js still contains the placeholder"; exit 1
           fi
 
+      - name: Version static assets
+        run: |
+          python - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          # The custom Pages domain is fronted by a CDN that caches for hours, so
+          # reference each asset with this commit's id; a new commit is a new URL
+          # and the stale edge copy of app.js can never win.
+          version = (os.environ.get("GITHUB_SHA") or "dev")[:8]
+          path = pathlib.Path("frontend/index.html")
+          text = path.read_text(encoding="utf-8")
+
+          def add_version(match):
+              attr, name = match.group(1), match.group(2)
+              if "?" in name:
+                  return match.group(0)
+              return f'{attr}="{name}?v={version}"'
+
+          text = re.sub(r'(href|src)="((?:app|config)\.(?:css|js))"', add_version, text)
+          path.write_text(text, encoding="utf-8")
+          print(f"assets versioned as ?v={version}")
+          PY
+
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
