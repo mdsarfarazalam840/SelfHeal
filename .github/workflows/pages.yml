@@ -96,19 +96,18 @@ jobs:
           print(f"assets versioned as ?v={version}")
           PY
 
-      # The dashboard is the site root. The interactive diagram viewers and the
-      # SVG figures the README embeds are published beside it, so one Pages site
-      # serves the whole story.
+      # The dashboard is the site root. The interactive diagram viewers, the
+      # editorial figures and the SVG assets the README embeds are published
+      # beside it, so one Pages site serves the whole story.
       - name: Stage site (dashboard + diagrams)
         run: |
           mkdir -p _site/diagrams _site/docs/diagrams
           cp -r frontend/. _site/
-          cp diagrams/index.html \
-             diagrams/selfheal-architecture.html \
-             diagrams/selfheal-dataflow.html _site/diagrams/
+          cp diagrams/*.html _site/diagrams/
           cp docs/diagrams/*.svg _site/docs/diagrams/
+          test -s _site/diagrams/index.html
           test -s _site/diagrams/selfheal-architecture.html
-          test -s _site/diagrams/selfheal-dataflow.html
+          test -s _site/diagrams/selfheal-loop.html
           find _site -maxdepth 2 -type f | sort
 
       - name: Configure Pages
