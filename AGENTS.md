@@ -108,6 +108,7 @@ Never relax 1-6 to make a test pass. Fix the event ID derivation instead.
 | Workflow | Trigger | Polls | Produces |
 |---|---|---|---|
 | `produce-incident.yml` | manual | - | `incidents` |
+| `create-topics.yml` | manual | - | five topics |
 | `consume-triage.yml` | every 5 min, dispatch | `incidents` (10) | `plans` |
 | `consume-policy.yml` | every 5 min, dispatch | `plans` (10) | `decisions` |
 | `consume-remediate.yml` | every 5 min, dispatch | `decisions` (10) | `remediations` |

@@ -1,0 +1,40 @@
+name: create-topics
+
+# Creates the five SelfHeal topics idempotently. Aiven free plan does not enable
+# auto-topic creation, and every consumer workflow needs the topics to exist.
+# Safe to run repeatedly: existing topics are reported and left unchanged.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfheal-create-topics
+  cancel-in-progress: false
+
+env:
+  KAFKA_BOOTSTRAP_SERVERS: ${{ secrets.KAFKA_BOOTSTRAP_SERVERS }}
+  KAFKA_USERNAME: ${{ secrets.KAFKA_USERNAME }}
+  KAFKA_PASSWORD: ${{ secrets.KAFKA_PASSWORD }}
+  KAFKA_CA_CERT_BASE64: ${{ secrets.KAFKA_CA_CERT_BASE64 }}
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Kafka client
+        run: pip install "confluent-kafka>=2.4.0,<3.0.0"
+
+      - name: Create topics
+        run: python -m kafka.create_topics

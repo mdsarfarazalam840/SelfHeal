@@ -68,6 +68,10 @@ Create five topics, two partitions each, replication factor 1 (the free plan):
 Keep the default retention. Do not enable auto-topic creation; the workflows depend
 on the topics existing.
 
+Create them in the Aiven console, or run the `create-topics` workflow once
+(Actions > `create-topics` > Run workflow). It creates all five with two partitions
+and replication factor 1, and is safe to re-run.
+
 Create a service user with read/write on all five topics. Download the CA certificate
 for the SASL/SCRAM-SHA-256 endpoint, then base64-encode the PEM file:
 
