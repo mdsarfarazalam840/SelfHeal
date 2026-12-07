@@ -27,7 +27,12 @@
     <section class="timeline" aria-labelledby="timeline-title">
       <div class="section-head">
         <h2 class="section-title" id="timeline-title">Event stream</h2>
-        <span class="meta" id="timeline-range">last 24 hours</span>
+        <div class="section-head__meta">
+          <span class="meta" id="timeline-range">last 24 hours</span>
+          <button class="button" id="live-toggle" type="button" aria-pressed="false">
+            Watch live
+          </button>
+        </div>
       </div>
 
       <svg id="timeline" class="timeline__svg" viewBox="0 0 1200 128" role="img"

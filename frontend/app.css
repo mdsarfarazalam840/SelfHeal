@@ -156,6 +156,41 @@ ul {
   letter-spacing: 0;
 }
 
+.section-head__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--step-2);
+}
+
+/* Button: DESIGN.md section 6. Flat, hairline border, uppercase 12px. */
+
+.button {
+  height: 32px;
+  padding: 0 var(--step-3);
+  background: transparent;
+  color: var(--text-primary);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 120ms ease-out, color 120ms ease-out;
+}
+
+.button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .meta {
   color: var(--text-tertiary);
   font-size: var(--text-meta);

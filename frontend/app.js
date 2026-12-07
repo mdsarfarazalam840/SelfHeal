@@ -5,7 +5,12 @@
   var config = window.SELFHEAL_CONFIG || {};
   var token = String(config.TINYBIRD_TOKEN || "");
   var host = String(config.TINYBIRD_HOST || "https://api.tinybird.co").replace(/\/$/, "");
-  var REFRESH_MS = Number(config.REFRESH_MS || 60000);
+  // The free plan allows 1,000 requests a day for the whole organization and each
+  // cycle costs three. Idle is deliberately slow; the live window is opt-in and
+  // bounded. See DESIGN.md "Refresh cadence".
+  var REFRESH_MS = Number(config.REFRESH_MS || 120000);
+  var LIVE_REFRESH_MS = Number(config.LIVE_REFRESH_MS || 5000);
+  var LIVE_WINDOW_MS = Number(config.LIVE_WINDOW_MS || 120000);
 
   var el = {
     mttr: document.getElementById("mttr-value"),
@@ -22,6 +27,7 @@
     statusText: document.getElementById("status-text"),
     dataMode: document.getElementById("data-mode"),
     lastRefresh: document.getElementById("last-refresh"),
+    liveToggle: document.getElementById("live-toggle"),
     density: document.getElementById("timeline-density")
   };
 
@@ -315,9 +321,66 @@
     el.lastRefresh.textContent = "refreshed " + new Date().toISOString().slice(11, 19) + "Z";
   }
 
+  var live = false;
+  var liveUntil = 0;
+  var timer = null;
+  var inFlight = false;
+
+  function nextInterval() {
+    return live ? LIVE_REFRESH_MS : REFRESH_MS;
+  }
+
+  function schedule() {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+    }
+    if (document.hidden) {
+      timer = null;
+      return;
+    }
+    timer = window.setTimeout(load, nextInterval());
+  }
+
+  function setLiveButton() {
+    if (!el.liveToggle) {
+      return;
+    }
+    el.liveToggle.setAttribute("aria-pressed", live ? "true" : "false");
+    el.liveToggle.textContent = live ? "Live · 5s" : "Watch live";
+  }
+
+  function stopLive() {
+    live = false;
+    liveUntil = 0;
+    setLiveButton();
+    schedule();
+  }
+
+  function startLive() {
+    live = true;
+    liveUntil = Date.now() + LIVE_WINDOW_MS;
+    setLiveButton();
+    load();
+  }
+
+  function toggleLive() {
+    if (live) {
+      stopLive();
+    } else {
+      startLive();
+    }
+  }
+
   function load() {
+    if (inFlight) {
+      return;
+    }
+    inFlight = true;
+
     if (isPlaceholder(token)) {
       apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
+      inFlight = false;
+      schedule();
       return;
     }
 
@@ -331,15 +394,38 @@
       var stageRows = results[2] || [];
       if (rows.length === 0 && auditRows.length === 0 && stageRows.length === 0) {
         apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
-        return;
+      } else {
+        apply(rows, auditRows, stageRows, "live");
       }
-      apply(rows, auditRows, stageRows, "live");
     }).catch(function () {
       // No console error: the dashboard falls back and says so in the UI.
       apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
+    }).then(function () {
+      inFlight = false;
+      // The live window is a budget, not a mode: it expires on its own.
+      if (live && Date.now() >= liveUntil) {
+        stopLive();
+        return;
+      }
+      schedule();
     });
   }
 
+  if (el.liveToggle) {
+    el.liveToggle.addEventListener("click", toggleLive);
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      return;
+    }
+    load();
+  });
+
+  setLiveButton();
   load();
-  window.setInterval(load, REFRESH_MS);
 }());

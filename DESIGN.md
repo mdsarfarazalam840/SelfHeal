@@ -196,8 +196,28 @@ No icon, no sparkline, no colored value text except danger for a breached thresh
 - Forbidden motion: parallax, animated counters, looping pulses, skeleton shimmer,
   marquees, auto-rotating carousels.
 - `prefers-reduced-motion: reduce` disables the timeline draw and all transitions.
-- Data refresh every 60 seconds; no spinner, update in place, show last refresh time.
 - Every interactive element is keyboard reachable with a visible focus ring.
+
+### Refresh cadence
+
+The dashboard polls three Tinybird pipes per cycle, and the free plan allows 1,000
+requests per day for the whole organization. The cadence is therefore budgeted, not
+fixed:
+
+| State | Interval | Requests per hour (one tab) |
+|---|---|---|
+| Idle (default) | 120 s | 90 |
+| Watching live | 5 s, for at most 120 s per activation | 1,440 while active |
+| Tab hidden | paused | 0 |
+
+- A `Watch live` button in the Event stream header starts the 5 s cadence. It is a
+  32px flat button per section 6, `aria-pressed` reflects state, and the button
+  reverts to `Watch live` automatically when the two-minute window expires.
+- Hidden tabs stop polling entirely. Returning to the tab refreshes immediately.
+- Updates happen in place with no spinner and no layout shift; the footer timestamp
+  is the only loading signal.
+- Never shorten the idle cadence to make the page feel faster. A demo needs the live
+  window, not a permanently expensive page.
 
 ## 8. Voice & Brand
 
