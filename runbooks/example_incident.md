@@ -32,3 +32,10 @@ Record the page time in the incident summary so MTTR reflects human handoff.
 - Add a regression test for the failing path.
 - Update this runbook with the confirmed root cause.
 - Link the pull request that fixed the defect.
+
+## SelfHeal remediation 2026-12-07T13:37:56Z
+
+- Incident: `1aeeebfe-2ff2-5cd7-a97b-fb1210e99931`
+- Decision: `a45590fe-108b-5365-9130-9235e5f28a63`
+- Action: `open_runbook_pr`
+- Rationale: Deterministic fallback: no model response available.
