@@ -4,57 +4,116 @@ Event-driven AIOps remediation on permanent free tiers.
 
 Kafka is the immutable event log. Tinybird is the permanent analytical layer.
 Supabase is the queryable current-state store. GitHub Actions is the ephemeral
-execution engine. The dashboard is a static site that reads three Tinybird pipes.
+execution engine. OPA decides what may run, and a static dashboard reads three
+Tinybird pipes with a read-only token.
 
-```
-produce-incident.yml
-        |
-        v
-  incidents (Kafka, Avro via Karapace) ---- Tinybird Kafka connector ---- incidents.datasource
-        |                                                                        |
-        v                                                                        |
-  consume-triage.yml (LangGraph, GitHub Models) -> plans ------------------------+
-        |                                                                        |
-        v                                                                        |
-  consume-policy.yml (OPA, default deny) -> decisions ---------------------------+
-        |                                                                        |
-        v                                                                        |
-  consume-remediate.yml (issue comment / runbook PR) -> remediations ------------+
-                                                                                 |
-                                    Tinybird pipes: mttr_trend, policy_audit,    |
-                                                    stage_counts                 |
-                                                                                 |
-                                                                                 v
-                                                              frontend/ static dashboard
-```
+Every event carries a deterministic UUIDv5 `event_id`, so a retry, a redelivery
+or a duplicate `workflow_dispatch` is absorbed at every layer instead of
+creating a second record.
+
+![SelfHeal platform architecture](docs/diagrams/selfheal-architecture.svg)
+
+## Data flow
+
+One log, two projections. Supabase answers "what is true now", one row per
+`event_id`. Tinybird answers "what happened over time", deduplicated per pipe.
+Neither projection is ever written back into the log.
+
+![SelfHeal event data flow](docs/diagrams/selfheal-dataflow.svg)
+
+## What each piece does
+
+| Component | Runtime | Role |
+|---|---|---|
+| `produce-incident.yml` | GitHub Actions | Derives `incident_id` and `event_id` (UUIDv5), registers schemas, produces one Avro incident |
+| Aiven Kafka | managed, free plan | Append-only log: `incidents`, `plans`, `decisions`, `remediations`, plus a `heartbeat` keep-alive topic |
+| Karapace | managed | Avro Schema Registry for the four `*-value` subjects; the only serializer path |
+| `consume-triage.yml` + `agent/triage.py` | GitHub Actions | LangGraph: recall runbooks, draft a plan with GitHub Models, clamp it to the allowlist, write the incident read model, produce a plan |
+| `consume-policy.yml` + `policy/remediation.rego` | GitHub Actions + OPA | Default-deny evaluation with a machine-readable reason, written before the offset commits |
+| `consume-remediate.yml` | GitHub Actions | Executes allowed allowlisted actions only: one issue comment or one runbook pull request |
+| Supabase Postgres | managed, free plan | Three read models plus `runbooks` with `vector(384)` embeddings, written through RPC functions only |
+| Tinybird | managed, free plan | Kafka connector (24/7) → four Avro datasources → `mttr_trend`, `policy_audit`, `stage_counts` |
+| `frontend/` | GitHub Pages | Dependency-free static dashboard on a request budget |
+
+## Event contract
+
+Four domain topics, four Avro subjects, one record each:
+
+| Topic | Subject | Record | Written by |
+|---|---|---|---|
+| `incidents` | `incidents-value` | `Incident` | `produce-incident.yml` |
+| `plans` | `plans-value` | `Plan` | triage agent |
+| `decisions` | `decisions-value` | `Decision` | policy stage |
+| `remediations` | `remediations-value` | `Remediation` | remediation stage |
+
+Rules that hold for every schema:
+
+- Subjects are exactly the four names above. Plain JSON is not an event format.
+- Evolution is additive: new fields are optional, carry a `default`, and are
+  appended at the end. Fields are never renamed, retyped or removed.
+- `schema_version` travels in the record so consumers can branch.
+- Registration is idempotent and runs in every workflow before producing or
+  consuming.
+
+`heartbeat` is deliberately outside this contract: it is plain JSON, has no Avro
+subject, and Tinybird does not ingest it. Its only job is to keep the free-tier
+broker and registry awake every twelve hours.
+
+## Guarantees
+
+The idempotency contract is the highest-priority rule in this repository.
+
+1. `event_id` is a deterministic UUIDv5 over stable business keys. Retries reuse it.
+2. Supabase writes go through RPC functions in [`supabase/setup.sql`](supabase/setup.sql).
+3. Every RPC `INSERT` ends with `ON CONFLICT (event_id) DO NOTHING`.
+4. Consumers run with `enable.auto.commit=False` and process one message at a time.
+5. `consumer.commit()` runs only after the handler's Supabase RPC returns.
+6. A handler exception exits the job without committing, so the message replays.
+7. GitHub side effects use decision markers and existing-PR lookups before creating anything.
+8. Tinybird dedupes with `LIMIT 1 BY event_id` in pipes, because Kafka data sources are append-only.
+
+Policy is default-deny and fails closed:
+
+- `default allow := false`; every allow is the absence of a deny rule.
+- A production target requires an explicit `approved: true` on the plan.
+- `delete`, and any action outside `comment_on_issue` / `open_runbook_pr`, is denied unconditionally.
+- A missing OPA binary, a timeout or a parse error is a deny, never an allow.
+- The deny reason is persisted verbatim in `decision_read_model` and in the decision event.
+
+Nothing in this system restarts pods, scales clusters or calls a cloud API. The
+blast radius is one issue comment or one pull request against a runbook.
 
 ## Repository layout
 
 ```
 .github/skills/selfheal-engineering/SKILL.md   engineering rules (source of truth)
 .github/workflows/                             orchestration
-kafka/                                         Avro producer, bounded consumer, registration
+kafka/                                         Avro producer, bounded consumer, registration, topics
 schemas/                                       four Avro records
 agent/triage.py                                LangGraph triage agent
+agent/supabase_client.py                       PostgREST auth that handles both key shapes
 policy/remediation.rego                        OPA default-deny policy
-supabase/setup.sql                             read model + idempotent RPC writers
-tinybird/                                      connection, data sources, endpoints
+supabase/setup.sql                             read model, idempotent RPC writers, pgvector recall
+tinybird/                                      connection, four data sources, three endpoints
 tinybird.config.json                           Forward CLI project config
 frontend/                                      static dashboard (config.js included)
 runbooks/example_incident.md                   seeded and embedded runbook
+docs/diagrams/                                 architecture and data-flow figures used above
 DESIGN.md                                      UI specification (source of truth)
 AGENTS.md                                      contributor and agent instructions
 ```
 
 ## Prerequisites
 
-- Aiven Kafka free plan with Karapace Schema Registry enabled.
-- Tinybird workspace and the Forward `tb` CLI.
-- Supabase free project with the `vector` extension available.
+- An Aiven Kafka free plan with Karapace Schema Registry enabled.
+- A Tinybird workspace and the Forward `tb` CLI.
+- A Supabase free project with the `vector` extension available.
 - A GitHub repository with Actions enabled.
 - Python 3.11 locally for the one-time runbook seed.
 
-## 1. Aiven: topics, credentials, CA
+## Setup
+
+### 1. Aiven: topics, credentials, CA
 
 Create five topics, two partitions each, replication factor 1 (the free plan):
 
@@ -62,19 +121,17 @@ Create five topics, two partitions each, replication factor 1 (the free plan):
 |---|---|
 | `incidents` | Incident events |
 | `plans` | Triage plans |
-| `decisions` | OPA decisions |
+| `decisions` | Policy decisions |
 | `remediations` | Remediation outcomes |
 | `heartbeat` | Keep-alive traffic |
 
-Keep the default retention. Do not enable auto-topic creation; the workflows depend
-on the topics existing.
+Run the `create-topics` workflow once (Actions → `create-topics` → Run workflow)
+or create them in the console. It is safe to re-run: existing topics are reported
+and left unchanged. Do not enable auto-topic creation; the workflows depend on the
+topics existing.
 
-Create them in the Aiven console, or run the `create-topics` workflow once
-(Actions > `create-topics` > Run workflow). It creates all five with two partitions
-and replication factor 1, and is safe to re-run.
-
-Create a service user with read/write on all five topics. Download the CA certificate
-for the SASL/SCRAM-SHA-256 endpoint, then base64-encode the PEM file:
+Create a service user with read/write on all five topics. Download the CA
+certificate for the SASL/SCRAM-SHA-256 endpoint and base64-encode the PEM file:
 
 ```bash
 base64 -w0 ca.pem          # Linux
@@ -84,19 +141,19 @@ base64 -w0 ca.pem          # Linux
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("ca.pem"))  # Windows
 ```
 
-The base64 output is the `KAFKA_CA_CERT_BASE64` secret. It must be a single line. The
-decoded value is a PEM file, so do not strip the `BEGIN CERTIFICATE` / `END
-CERTIFICATE` lines before encoding.
+That single line is `KAFKA_CA_CERT_BASE64`. Keep the `BEGIN CERTIFICATE` /
+`END CERTIFICATE` lines inside the encoded value. Every producer and consumer
+decodes it to `/tmp/ca.pem` before the client exists and refuses to fall back to
+PLAINTEXT.
 
-## 2. Supabase: run the SQL once
+### 2. Supabase: run the SQL once
 
-Open the Supabase SQL editor and run the contents of [`supabase/setup.sql`](supabase/setup.sql).
-It creates:
+Open the SQL editor and run [`supabase/setup.sql`](supabase/setup.sql). It creates:
 
 - `incident_read_model`, `decision_read_model`, `remediation_read_model`, `runbooks`
 - RPC writers `write_incident_read_model`, `write_decision_read_model`,
   `write_remediation_read_model`, each ending in `ON CONFLICT (event_id) DO NOTHING`
-- `match_runbooks` for 384-dimension cosine search
+- `match_runbooks` for 384-dimension cosine search (HNSW index)
 - RLS enabled with no public policies; only the service role can write
 
 Then seed the runbook embeddings locally:
@@ -108,24 +165,22 @@ export SUPABASE_SERVICE_ROLE_KEY="<service-role-key>"
 python agent/triage.py --seed-runbooks
 ```
 
-`runbooks.embedding` is `vector(384)` because the model is `all-MiniLM-L6-v2`.
+Or run the `seed-runbooks` workflow. `runbooks.embedding` is `vector(384)` because
+the model is `all-MiniLM-L6-v2` running on CPU. Both key shapes are supported: a
+legacy `eyJ...` service-role JWT sends `apikey` plus `Authorization`, while an
+`sb_secret_...` key sends `apikey` only.
 
-## 3. Tinybird: connection, data sources, endpoints
+### 3. Tinybird: connection, data sources, endpoints
 
-The project uses the Tinybird Forward CLI. `tinybird.config.json` sets `dev_mode`
-to `branch`, so `tb build` deploys the project to a cloud branch and `tb deploy`
+The project uses the Tinybird Forward CLI. `tinybird.config.json` sets
+`dev_mode` to `branch`, so `tb build` validates on a cloud branch and `tb deploy`
 promotes it to main.
 
-Authenticate once:
+Authenticate once, then set the connection secrets. The `.connection` file
+references them through `tb_secret`, so no credential is committed:
 
 ```bash
 tb login
-```
-
-Set the connection secrets in the workspace. The `.connection` file references
-them through `tb_secret`, so no credential is committed:
-
-```bash
 tb --cloud secret set AIVEN_KAFKA_BOOTSTRAP_SERVERS "<host:port,host:port>"
 tb --cloud secret set AIVEN_KAFKA_USERNAME "<Kafka service user>"
 tb --cloud secret set AIVEN_KAFKA_PASSWORD "<Kafka service password>"
@@ -133,11 +188,9 @@ tb --cloud secret set KARAPACE_URL "https://<user>:<password>@<registry-host>"
 tb --cloud secret set --multiline AIVEN_KAFKA_CA_PEM
 ```
 
-The last command opens an editor. Paste the full PEM, save, and exit. Branch
+The last command opens an editor: paste the full PEM, save, exit. Branch
 environments do not inherit main secrets, so set the same secrets on each branch
 that runs `tb build`.
-
-Build, then deploy:
 
 ```bash
 git checkout -b tinybird_migration
@@ -145,27 +198,26 @@ tb build
 tb --cloud deploy
 ```
 
-`tb build` validates the connection, the four Avro data sources, and both
+`tb build` validates the connection, the four Avro data sources and the three
 endpoints server-side. `tb --cloud deploy` promotes the branch to main.
 
 A deploy treats the project as the full workspace state. Remove unrelated
 resources first, or deploy from a dedicated workspace; otherwise the deploy stops
 with `Data sources can't be deleted`.
 
-The connector runs 24/7 inside Tinybird. It is never started from GitHub Actions.
+The connector runs 24/7 inside Tinybird and is never started from GitHub Actions.
 Avro decoding uses `KAFKA_VALUE_FORMAT avro` plus `KAFKA_SCHEMA_REGISTRY_URL` on
-the connection, with the same four subjects the producers register.
+the connection, with the same subjects the producers register.
 
 All three pipes declare `TOKEN selfheal_dashboard_read READ`, so the deploy creates
-a static read token scoped to all three endpoints:
+a static read token scoped to those endpoints:
 
 ```bash
 tb --cloud --show-tokens token ls
 ```
 
-Put that value in `frontend/config.js` as `TINYBIRD_TOKEN`.
-
-Verify the endpoints:
+Put that value in `frontend/config.js` as `TINYBIRD_TOKEN`, or as the
+`TINYBIRD_TOKEN` repository secret for Pages (see below). Verify the endpoints:
 
 ```bash
 curl -s "$TB_HOST/v0/pipes/mttr_trend.json?token=$TB_TOKEN" | head -c 400
@@ -173,43 +225,26 @@ curl -s "$TB_HOST/v0/pipes/policy_audit.json?token=$TB_TOKEN" | head -c 400
 curl -s "$TB_HOST/v0/pipes/stage_counts.json?token=$TB_TOKEN" | head -c 400
 ```
 
-## 4. GitHub secrets
+### 4. GitHub secrets
 
-Add all nine under Settings > Secrets and variables > Actions:
+Add all nine under Settings → Secrets and variables → Actions:
 
 | Secret | Value |
 |---|---|
 | `KAFKA_BOOTSTRAP_SERVERS` | Aiven bootstrap servers |
 | `KAFKA_USERNAME` | Kafka service user |
 | `KAFKA_PASSWORD` | Kafka service password |
-| `KAFKA_CA_CERT_BASE64` | base64 CA certificate |
+| `KAFKA_CA_CERT_BASE64` | base64 CA certificate, one line |
 | `KARAPACE_URL` | Karapace Schema Registry URL |
-| `KARAPACE_USERNAME` | Schema Registry user from the Aiven console |
-| `KARAPACE_PASSWORD` | Schema Registry password from the Aiven console |
+| `KARAPACE_USERNAME` | Schema Registry user |
+| `KARAPACE_PASSWORD` | Schema Registry password |
 | `SUPABASE_URL` | `https://<project>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key |
 
-`GITHUB_TOKEN` is provided by Actions. Give the triage workflow `models: read` (already
-set in the workflow file) so GitHub Models accepts the token. No other API keys are
-used.
+`GITHUB_TOKEN` is provided by Actions. The triage workflow sets `models: read` so
+GitHub Models accepts the token; no other model provider is used or permitted.
 
-## 5. Run the loop
-
-Actions > `produce-incident` > Run workflow. Fill the inputs. `approved` defaults to
-`false`, which means a production target will be denied by OPA.
-
-The workflow:
-
-1. writes `/tmp/ca.pem` from the secret,
-2. registers the four Avro subjects,
-3. derives `incident_id` and `event_id` deterministically from the payload,
-4. produces the Avro incident,
-5. dispatches `consume-triage`.
-
-Each consumer polls at most 10 messages, writes Supabase, commits, and dispatches the
-next stage. Schedules run every 5 minutes even when no dispatch arrives.
-
-## 6. Frontend deployment (GitHub Pages)
+### 5. Frontend (GitHub Pages)
 
 ```bash
 cd frontend
@@ -217,33 +252,61 @@ python -m http.server 8000
 # open http://localhost:8000
 ```
 
-The page renders sample data until `TINYBIRD_TOKEN` in `frontend/config.js` is a real
-token. The console stays clean in both modes.
+The page renders sample data until `TINYBIRD_TOKEN` in `frontend/config.js` is a
+real token; the console stays clean in both modes.
 
-For GitHub Pages, `.github/workflows/pages.yml` publishes `frontend/` on every
-push that touches it. The workflow injects `TINYBIRD_TOKEN` from the repository
-secret into `frontend/config.js` at deploy time, so no token is committed:
+`.github/workflows/pages.yml` publishes `frontend/` on every push that touches it,
+injects `TINYBIRD_TOKEN` from the repository secret at deploy time, fails the
+deploy if the placeholder `__TINYBIRD_TOKEN__` survives, and versions `app.js` /
+`app.css` with the commit id so a CDN edge copy can never win. Set Pages to
+**GitHub Actions** under Settings → Pages once:
 
 ```bash
 gh secret set TINYBIRD_TOKEN --repo <owner>/<repo>
 ```
 
-Set Pages to **GitHub Actions** under Settings > Pages once. The deployed copy is
-public; the token is the read-only `selfheal_dashboard_read` pipe token, so keep it
-scoped to READ on those two endpoints and never replace it with an admin token.
+The deployed page is public and the token is visible to anyone who loads it, which
+is why it must stay a `READ`-only pipe token and never an admin token.
 
-Commit no token: `config.js` keeps `TINYBIRD_TOKEN: "__TINYBIRD_TOKEN__"` and the
-workflow refuses to deploy while the placeholder is still present.
+## Run the loop
 
-## 7. Verification
+Actions → `produce-incident` → Run workflow. Fill the inputs. `approved` defaults
+to `false`, which means a production target is denied by OPA.
+
+The stage does the following, in order:
+
+1. writes `/tmp/ca.pem` from the secret,
+2. registers the four Avro subjects,
+3. derives `incident_id` and `event_id` deterministically from the payload,
+4. produces the Avro incident,
+5. dispatches `consume-triage`.
+
+Each consumer polls at most 10 messages, writes Supabase, commits and exits.
+`consume-triage` and `consume-policy` then dispatch the next stage; `consume-remediate`
+is the end of the chain. Schedules run every 5 minutes even when no dispatch arrives,
+so a lost dispatch delays a stage but never drops an event.
+
+| Workflow | Trigger | Polls | Produces |
+|---|---|---|---|
+| `produce-incident.yml` | manual | – | `incidents` |
+| `create-topics.yml` | manual | – | five topics |
+| `consume-triage.yml` | every 5 min, dispatch | `incidents` (10) | `plans` |
+| `consume-policy.yml` | every 5 min, dispatch | `plans` (10) | `decisions` |
+| `consume-remediate.yml` | every 5 min, dispatch | `decisions` (10) | `remediations` |
+| `keep-alive.yml` | every 12 h | – | `heartbeat` |
+| `seed-runbooks.yml` | manual | – | runbook embeddings |
+| `check-registry.yml` | manual | – | sanitized registry diagnostics |
+| `pages.yml` | push to `frontend/` | – | Pages deploy |
+
+## Verification
 
 ### Duplicate event
 
 Run `produce-incident` twice with the same inputs (or the same `incident_key`).
 
 ```sql
-select count(*) from incident_read_model where incident_id = '<id>';   -- 1
-select count(*) from decision_read_model where incident_id = '<id>';   -- 1 per approval state
+select count(*) from incident_read_model where incident_id = '<id>';    -- 1
+select count(*) from decision_read_model where incident_id = '<id>';    -- 1 per approval state
 select count(*) from remediation_read_model where incident_id = '<id>'; -- 1
 ```
 
@@ -252,7 +315,7 @@ Tinybird pipes dedupe with `LIMIT 1 BY event_id`.
 
 ### Policy denial
 
-Run with `environment: production` and `approved: false`. Then:
+Run with `environment: production` and `approved: false`, then:
 
 ```sql
 select action, target, allowed, reason
@@ -262,8 +325,8 @@ limit 1;
 ```
 
 Expect `allowed = false` and a reason containing
-`target_production_requires_approval`. Re-run with `approved: true` to see an allowed
-decision.
+`target_production_requires_approval`. Re-run with `approved: true` to see an
+allowed decision.
 
 ### Policy locally
 
@@ -275,45 +338,106 @@ echo '{"action":"open_runbook_pr","target":"production","approved":false,"enviro
 
 `action: "delete"` is always denied, even with approval.
 
-### Keep-alive
+### Invariants
 
-`keep-alive.yml` runs at `0 */12 * * *` and produces a JSON heartbeat to the
-`heartbeat` topic. The heartbeat is intentionally not an Avro domain event and is not
-ingested by Tinybird. It exists only to keep the free-tier broker awake.
+```bash
+grep -R "enable.auto.commit" kafka/                     # only False
+grep -R "ON CONFLICT (event_id) DO NOTHING" supabase/setup.sql
+grep -R "ssl.ca.location" kafka/ .github/workflows/
+python -m kafka.register_schemas                        # exits 0, lists four subjects
+```
 
-## 8. Troubleshooting
+The full checklist lives in
+[`.github/skills/selfheal-engineering/SKILL.md`](.github/skills/selfheal-engineering/SKILL.md)
+under "Testing checklist". Run it before any pull request that touches the loop.
+
+## Operations
+
+### Troubleshooting
 
 | Symptom | Check |
 |---|---|
 | `KAFKA_CA_CERT_BASE64 is not set` | Secret missing or contains newlines; base64 must be one line |
-| Avro deserialization error | Schema registry URL, or a schema was edited without a new version |
-| Consumer processes nothing | Topic has no messages, or the group offset is already at the end |
-| Supabase RPC 404 | `supabase/setup.sql` not executed, or the function name changed |
-| Decision reason is `default_deny` | OPA failed to evaluate; inspect the workflow log, never treat it as an allow |
-| Tinybird endpoint empty | Connector credentials, Kafka topic name, or Avro decode failure |
-| Frontend shows sample data | `TINYBIRD_TOKEN` still a placeholder, or CORS/token scope |
+| Avro deserialization error | `KARAPACE_URL`, or a schema was edited without a new version |
+| Consumer processes nothing | Topic is empty, or the group offset is already at the end |
+| Supabase RPC 404 | `supabase/setup.sql` not applied, or `notify pgrst, 'reload schema'` never ran |
+| Supabase 401 with an `sb_secret_` key | The key shape rejects a `Bearer` header; `agent/supabase_client.py` already sends `apikey` only |
+| Decision reason is `default_deny` | OPA failed to evaluate; read the job log, never treat it as an allow |
+| Tinybird endpoint empty | Connector credentials, topic name, or Avro decode failure |
+| Frontend shows sample data | `TINYBIRD_TOKEN` still a placeholder, or token scope/CORS |
 | Aiven broker paused | Run `keep-alive` manually, then confirm the schedule is enabled |
 
-## 9. Design and engineering contracts
+### Resetting a stage
 
-- Every Supabase event write ends in `ON CONFLICT (event_id) DO NOTHING`.
-- Every consumer sets `enable.auto.commit=False` and commits after the RPC.
-- Every Kafka client writes `/tmp/ca.pem` before construction.
-- No Avro subject is registered as JSON.
-- Every Tinybird data source references the `aiven_kafka` connection.
-- `keep-alive.yml` is mandatory.
-- The frontend follows `DESIGN.md`: 48px MTTR text, 8px status dot, timeline SVG,
-  right-aligned numbers, 1px hairlines, no shadows, no gradients, no emoji.
+Consumer offsets are the replay control. Deleting a group makes the next run
+re-read from `earliest`; every write is idempotent, so a re-read cannot duplicate
+rows. Do this deliberately, never to make a test pass:
 
-## 10. Known limits
+```bash
+# client.properties holds the same SASL_SSL settings as the workflows
+kafka-consumer-groups.sh --bootstrap-server "$KAFKA_BOOTSTRAP_SERVERS" \
+  --command-config client.properties --describe --group selfheal-triage
+kafka-consumer-groups.sh --bootstrap-server "$KAFKA_BOOTSTRAP_SERVERS" \
+  --command-config client.properties --delete --group selfheal-triage
+```
 
-- GitHub Actions schedules are best-effort; the 5-minute cadence is not a hard SLA.
-- Tinybird free plan allows 1,000 requests per day for the whole organization. One
-  dashboard cycle costs three requests, so the page is budgeted: idle refresh every
-  120 s, a `Watch live` mode at 5 s for at most 120 s (72 requests), and no polling
-  at all while the tab is hidden. Keep one tab open; a permanent 5 s cadence would
-  exhaust the day in about an hour.
-- Kafka consumer groups process at most 10 messages per run. A backlog drains at 10
-  events per 5 minutes per stage. Raise `--max-messages` deliberately, not by default.
-- `remediate` only comments on issues and opens runbook pull requests. Destructive
-  actions are out of scope by design.
+## Known limits
+
+- GitHub Actions schedules are best-effort; the 5-minute cadence is not an SLA.
+  A backlog drains at 10 events per 5 minutes per stage. Raise `--max-messages`
+  deliberately, not by default.
+- The Tinybird free plan allows 1,000 requests per day for the whole
+  organization. One dashboard cycle costs three requests, so the page is
+  budgeted: idle refresh every 120 s, a `Watch live` mode at 5 s for at most
+  120 s (72 requests), and no polling at all while the tab is hidden. A permanent
+  5 s cadence would exhaust the day in about an hour.
+- Kafka retention on the free plan is finite, so Tinybird is the durable history
+  and Supabase is the durable state. Re-derive either projection from the log
+  while retention still covers the window you need.
+- `remediate` only comments on issues and opens runbook pull requests.
+  Destructive actions are out of scope by design, and no code path can add them
+  without a policy change.
+- Free-tier services may pause. `keep-alive.yml` exists for that reason and is
+  mandatory.
+
+## Security model
+
+- Every Kafka client uses `SASL_SSL` + `SCRAM-SHA-256` + `ssl.ca.location`, with
+  producers also at `enable.idempotence=True` and `acks=all`.
+- Secrets live only in GitHub Actions secrets and Tinybird workspace secrets. The
+  connection file references them through `tb_secret`; no credential is committed.
+- Supabase has RLS enabled with no public policies and revokes execute from
+  `anon`/`authenticated`, so the read models are not publicly readable.
+- The dashboard token is a static `READ`-only pipe token, injected at deploy time
+  and never committed.
+- `kafka/check_registry.py` prints scheme, host, port and status only, never the
+  URL userinfo or the secret.
+- `.tinyb`, `.env*`, `*.pem` and `__pycache__` are gitignored.
+
+## Contributing
+
+- Engineering rules: [`.github/skills/selfheal-engineering/SKILL.md`](.github/skills/selfheal-engineering/SKILL.md).
+  Load it before writing a producer, consumer, SQL, Tinybird asset or workflow.
+- Design rules: [`DESIGN.md`](DESIGN.md). Load it before touching `frontend/`.
+- Agent instructions: [`AGENTS.md`](AGENTS.md).
+
+If a change conflicts with either document, the document wins: update it first,
+then the code. Never relax any of the eight idempotency rules to make a test pass;
+fix the `event_id` derivation instead.
+
+## Diagrams
+
+`docs/diagrams/selfheal-architecture.svg` and `docs/diagrams/selfheal-dataflow.svg`
+are generated from source-checked Archify JSON and verified against the committed
+revision, so every box and arrow is traceable to a file in this repository. The
+editable sources live outside the repository history in `.archify/` (gitignored).
+Regenerate either figure with the Archify CLI:
+
+```bash
+node ~/.agents/skills/archify/bin/archify.mjs finalize architecture <candidate.json> <out.html> --repo-root .
+node ~/.agents/skills/archify/bin/archify.mjs export-svg architecture <candidate.json> docs/diagrams/selfheal-architecture.svg --theme dark
+```
+
+Re-run the same two commands with `dataflow` for the second figure. Update the
+candidate when the topology changes; the diagrams are documentation, not a
+generated artifact to be trusted blindly.

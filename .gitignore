@@ -1,5 +1,6 @@
 # Tinybird CLI auth and project state
 .tinyb
+.archify/
 
 # Scratch Forward CLI quickstart project (separate git repository)
 tinybird-quickstart/
