@@ -28,8 +28,12 @@ def main() -> int:
     path = parts.path.rstrip("/")
 
     candidates: list[str] = [netloc]
-    if port != 17001:
-        candidates.append(f"{host}:17001")
+    base_host = host.replace(".h.aivencloud.com", ".aivencloud.com")
+    for candidate_host in dict.fromkeys([host, base_host]):
+        for candidate_port in (17001, 17002):
+            candidate = f"{candidate_host}:{candidate_port}"
+            if candidate not in candidates:
+                candidates.append(candidate)
 
     print(
         json.dumps(
