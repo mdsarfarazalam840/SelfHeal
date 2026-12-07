@@ -82,6 +82,12 @@
   function formatHour(value) {
     var text = String(value || "");
     var normalized = text.replace(" ", "T");
+    // Tinybird returns a naive UTC DateTime ("2026-12-07 13:00:00"). Without an
+    // explicit Z the browser parses it as local time and the hour shifts by the
+    // viewer's offset.
+    if (!/([Zz]|[+-]\d{2}:?\d{2})$/.test(normalized)) {
+      normalized += "Z";
+    }
     var date = new Date(normalized);
     if (Number.isNaN(date.getTime())) {
       return "--";
