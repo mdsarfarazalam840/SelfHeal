@@ -1,0 +1,169 @@
+name: consume-policy
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [selfheal-policy]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: selfheal-consume-policy
+  cancel-in-progress: false
+
+env:
+  KAFKA_BOOTSTRAP_SERVERS: ${{ secrets.KAFKA_BOOTSTRAP_SERVERS }}
+  KAFKA_USERNAME: ${{ secrets.KAFKA_USERNAME }}
+  KAFKA_PASSWORD: ${{ secrets.KAFKA_PASSWORD }}
+  KAFKA_CA_CERT_BASE64: ${{ secrets.KAFKA_CA_CERT_BASE64 }}
+  KARAPACE_URL: ${{ secrets.KARAPACE_URL }}
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install "confluent-kafka[avro]>=2.4.0,<3.0.0" requests
+
+      - name: Install OPA
+        run: |
+          curl -fsSL -o /tmp/opa https://openpolicyagent.org/downloads/latest/opa_linux_amd64_static
+          chmod +x /tmp/opa
+          /tmp/opa version
+
+      - name: Write Kafka CA certificate
+        run: |
+          printf '%s' "${KAFKA_CA_CERT_BASE64}" | base64 -d > /tmp/ca.pem
+          test -s /tmp/ca.pem
+
+      - name: Register Avro schemas
+        run: python -m kafka.register_schemas
+
+      - name: Write handler
+        run: |
+          cat > /tmp/handler_policy.py <<'PY'
+          import json
+          import os
+          import subprocess
+
+          import requests
+
+          from kafka.producer import now_ms, produce_event, stable_id
+
+          POLICY_PATH = "policy/remediation.rego"
+          POLICY_VERSION = "selfheal-policy/1.0.0"
+          OPA_BIN = os.environ.get("OPA_BIN", "/tmp/opa")
+
+
+          def supabase_rpc(function_name, payload):
+              base = os.environ["SUPABASE_URL"].rstrip("/")
+              key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+              response = requests.post(
+                  f"{base}/rest/v1/rpc/{function_name}",
+                  json=payload,
+                  headers={
+                      "apikey": key,
+                      "Authorization": f"Bearer {key}",
+                      "Content-Type": "application/json",
+                  },
+                  timeout=30,
+              )
+              if response.status_code >= 300:
+                  raise RuntimeError(
+                      f"supabase rpc {function_name} failed: "
+                      f"{response.status_code} {response.text[:400]}"
+                  )
+
+
+          def evaluate(plan):
+              input_doc = {
+                  "action": (plan.get("action") or "").strip(),
+                  "target": (plan.get("target") or "").strip().lower(),
+                  "environment": (plan.get("environment") or "").strip().lower(),
+                  "approved": bool(plan.get("approved", False)),
+              }
+              completed = subprocess.run(
+                  [
+                      OPA_BIN,
+                      "eval",
+                      "--format=json",
+                      "--stdin-input",
+                      "--data",
+                      POLICY_PATH,
+                      "data.selfheal.remediation.decision",
+                  ],
+                  input=json.dumps(input_doc),
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              parsed = json.loads(completed.stdout)
+              return input_doc, parsed["result"][0]["expressions"][0]["value"]
+
+
+          def handle(plan):
+              input_doc, decision = evaluate(plan)
+              approval_tag = "approved" if input_doc["approved"] else "unapproved"
+              decision_id = stable_id("decision", plan["plan_id"], POLICY_VERSION, approval_tag)
+              event = {
+                  "event_id": stable_id("decision-event", decision_id),
+                  "decision_id": decision_id,
+                  "plan_id": plan["plan_id"],
+                  "incident_id": plan["incident_id"],
+                  "environment": input_doc["environment"] or plan.get("environment", ""),
+                  "action": input_doc["action"],
+                  "target": input_doc["target"],
+                  "approved": input_doc["approved"],
+                  "allowed": bool(decision.get("allowed", False)),
+                  "reason": str(decision.get("reason", "default_deny")),
+                  "policy_version": str(decision.get("policy_version", POLICY_VERSION)),
+                  "decided_at": now_ms(),
+                  "rationale": plan.get("rationale", ""),
+                  "runbook_slug": plan.get("runbook_slug", ""),
+                  "schema_version": "1",
+              }
+
+              # Supabase first. The consumer commits only after this returns.
+              supabase_rpc("write_decision_read_model", {"p": event})
+              delivered = produce_event("decisions", event, key=event["incident_id"])
+              print(json.dumps({
+                  "level": "info",
+                  "msg": "policy_decision",
+                  "incident_id": event["incident_id"],
+                  "decision_id": event["decision_id"],
+                  "allowed": event["allowed"],
+                  "reason": event["reason"],
+                  "offset": delivered.get("offset"),
+              }, sort_keys=True))
+          PY
+
+      - name: Poll plans (max 10, commit after Supabase)
+        run: |
+          python -m kafka.consumer \
+            --topic plans \
+            --group-id selfheal-policy \
+            --handler /tmp/handler_policy.py:handle \
+            --max-messages 10 \
+            --poll-timeout 10
+
+      - name: Chain remediation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/dispatches" -f event_type=selfheal-remediate

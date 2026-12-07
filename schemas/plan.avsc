@@ -1,0 +1,23 @@
+{
+  "type": "record",
+  "name": "Plan",
+  "namespace": "ai.selfheal.events",
+  "doc": "Remediation plan proposed by the LangGraph triage agent.",
+  "fields": [
+    { "name": "event_id", "type": "string", "doc": "Stable UUIDv5 derived from plan_id." },
+    { "name": "plan_id", "type": "string", "doc": "Stable UUIDv5 derived from incident_id and agent version." },
+    { "name": "incident_id", "type": "string" },
+    { "name": "service", "type": "string" },
+    { "name": "environment", "type": "string" },
+    { "name": "action", "type": "string", "doc": "comment_on_issue or open_runbook_pr." },
+    { "name": "target", "type": "string", "doc": "Deployment target. production requires explicit approval." },
+    { "name": "rationale", "type": "string" },
+    { "name": "confidence", "type": "double", "doc": "0.0 to 1.0." },
+    { "name": "runbook_slug", "type": "string", "default": "" },
+    { "name": "comment_body", "type": "string", "default": "" },
+    { "name": "approved", "type": "boolean", "default": false },
+    { "name": "agent_version", "type": "string", "default": "triage-1.0.0" },
+    { "name": "schema_version", "type": "string", "default": "1" },
+    { "name": "created_at", "type": "long", "doc": "Plan creation time, epoch milliseconds UTC." }
+  ]
+}

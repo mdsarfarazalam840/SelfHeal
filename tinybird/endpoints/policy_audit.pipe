@@ -1,0 +1,35 @@
+TOKEN selfheal_dashboard_read READ
+
+DESCRIPTION >
+    Policy audit: denials by environment and target, with denial rate. Used by the
+    dashboard policy panel and by reviewers checking that production is protected.
+
+NODE deduped_decisions
+SQL >
+    SELECT
+        event_id,
+        environment,
+        target,
+        action,
+        allowed,
+        reason
+    FROM decisions
+    WHERE event_id != ''
+    LIMIT 1 BY event_id
+
+NODE audit_summary
+SQL >
+    SELECT
+        environment,
+        target,
+        countIf(allowed = false) AS denials,
+        countIf(allowed = true) AS approvals,
+        count() AS total,
+        round(countIf(allowed = false) * 100.0 / greatest(count(), 1), 2) AS denial_rate,
+        max(reason) AS sample_reason
+    FROM deduped_decisions
+    GROUP BY environment, target
+    ORDER BY denials DESC, environment ASC
+    LIMIT 100
+
+TYPE endpoint

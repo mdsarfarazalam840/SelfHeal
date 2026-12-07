@@ -1,0 +1,21 @@
+{
+  "type": "record",
+  "name": "Incident",
+  "namespace": "ai.selfheal.events",
+  "doc": "Immutable incident event. event_id is deterministic (UUIDv5) so a repeated payload is deduplicated at every layer.",
+  "fields": [
+    { "name": "event_id", "type": "string", "doc": "Deterministic UUIDv5 of incident_id. Primary key for idempotency." },
+    { "name": "incident_id", "type": "string", "doc": "UUIDv5 of the incident payload key." },
+    { "name": "service", "type": "string" },
+    { "name": "severity", "type": "string", "doc": "One of sev1, sev2, sev3, sev4." },
+    { "name": "title", "type": "string" },
+    { "name": "description", "type": "string" },
+    { "name": "environment", "type": "string", "doc": "production, staging, or development." },
+    { "name": "detected_at", "type": "long", "doc": "Detection time, epoch milliseconds UTC." },
+    { "name": "source", "type": "string", "doc": "alertmanager, pagerduty, synthetic, or manual." },
+    { "name": "runbook_hint", "type": "string", "default": "" },
+    { "name": "reporter", "type": "string", "default": "github-actions" },
+    { "name": "approved", "type": "boolean", "default": false, "doc": "Human approval flag propagated to the plan and evaluated by OPA." },
+    { "name": "schema_version", "type": "string", "default": "1" }
+  ]
+}

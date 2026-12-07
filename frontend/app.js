@@ -1,0 +1,317 @@
+/* SelfHeal dashboard runtime. No dependencies. */
+(function () {
+  "use strict";
+
+  var config = window.SELFHEAL_CONFIG || {};
+  var token = String(config.TINYBIRD_TOKEN || "");
+  var host = String(config.TINYBIRD_HOST || "https://api.tinybird.co").replace(/\/$/, "");
+  var REFRESH_MS = Number(config.REFRESH_MS || 60000);
+
+  var el = {
+    mttr: document.getElementById("mttr-value"),
+    mttrMeta: document.getElementById("mttr-meta"),
+    remediations: document.getElementById("remediation-value"),
+    denials: document.getElementById("denial-value"),
+    denialMeta: document.getElementById("denial-meta"),
+    automation: document.getElementById("automation-value"),
+    throughputBody: document.getElementById("throughput-body"),
+    throughputCount: document.getElementById("throughput-count"),
+    auditList: document.getElementById("audit-list"),
+    auditFoot: document.getElementById("audit-foot"),
+    statusDot: document.getElementById("status-dot"),
+    statusText: document.getElementById("status-text"),
+    dataMode: document.getElementById("data-mode"),
+    lastRefresh: document.getElementById("last-refresh"),
+    density: document.getElementById("timeline-density")
+  };
+
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  function demoMttr() {
+    var rows = [];
+    var now = new Date();
+    now.setMinutes(0, 0, 0);
+    var pattern = [6, 4, 3, 5, 8, 11, 9, 7, 5, 4, 3, 2, 3, 4, 6, 9, 12, 10, 7, 5, 4, 3, 4, 6];
+    for (var i = 0; i < 24; i += 1) {
+      var hour = new Date(now.getTime() - (23 - i) * 3600000);
+      var count = pattern[i];
+      rows.push({
+        hour: hour.toISOString(),
+        remediations: count,
+        mttr_minutes: 18 + (count % 5) * 2.5,
+        p95_minutes: 34 + (count % 7) * 3
+      });
+    }
+    return rows;
+  }
+
+  function demoAudit() {
+    return [
+      { environment: "production", target: "production", denials: 12, approvals: 31, total: 43, denial_rate: 27.91 },
+      { environment: "staging", target: "staging", denials: 3, approvals: 44, total: 47, denial_rate: 6.38 },
+      { environment: "development", target: "development", denials: 1, approvals: 19, total: 20, denial_rate: 5 }
+    ];
+  }
+
+  function isPlaceholder(value) {
+    return !value || value.indexOf("__") === 0;
+  }
+
+  function fetchPipe(path) {
+    var url = host + path;
+    return fetch(url, {
+      headers: { Authorization: "Bearer " + token },
+      cache: "no-store"
+    }).then(function (response) {
+      if (!response.ok) {
+        throw new Error("Tinybird " + response.status + " for " + path);
+      }
+      return response.json();
+    }).then(function (body) {
+      return Array.isArray(body.data) ? body.data : [];
+    });
+  }
+
+  function formatNumber(value, digits) {
+    if (value === null || value === undefined || Number.isNaN(Number(value))) {
+      return "--";
+    }
+    return Number(value).toFixed(digits === undefined ? 0 : digits);
+  }
+
+  function formatHour(value) {
+    var text = String(value || "");
+    var normalized = text.replace(" ", "T");
+    var date = new Date(normalized);
+    if (Number.isNaN(date.getTime())) {
+      return "--";
+    }
+    return date.toISOString().slice(5, 13).replace("T", " ") + "Z";
+  }
+
+  function clear(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function renderKpis(rows, auditRows) {
+    var totalRemediations = 0;
+    var weighted = 0;
+    var hours = 0;
+    rows.forEach(function (row) {
+      var count = Number(row.remediations) || 0;
+      totalRemediations += count;
+      weighted += (Number(row.mttr_minutes) || 0) * count;
+      hours += 1;
+    });
+
+    var mttr = totalRemediations > 0 ? weighted / totalRemediations : 0;
+    var denials = 0;
+    var approvals = 0;
+    auditRows.forEach(function (row) {
+      denials += Number(row.denials) || 0;
+      approvals += Number(row.approvals) || 0;
+    });
+
+    el.mttr.textContent = totalRemediations > 0 ? formatNumber(mttr, 1) : "--";
+    el.mttrMeta.textContent = hours > 0 ? hours + " hourly buckets" : "last 24 hours";
+    el.remediations.textContent = formatNumber(totalRemediations);
+    el.denials.textContent = formatNumber(denials);
+    el.denialMeta.textContent = approvals + " approved decisions";
+
+    var totalDecisions = denials + approvals;
+    el.automation.textContent = totalDecisions > 0
+      ? formatNumber((approvals / totalDecisions) * 100, 1) + "%"
+      : "--";
+
+    var denialRate = totalDecisions > 0 ? denials / totalDecisions : 0;
+    el.statusDot.className = "status-dot " + (
+      denialRate > 0.35 ? "status-dot--danger" :
+      denialRate > 0.15 ? "status-dot--warning" :
+      "status-dot--success"
+    );
+    el.statusText.textContent = denialRate > 0.35
+      ? "Policy denials elevated"
+      : denialRate > 0.15
+        ? "Policy denials above baseline"
+        : "All systems operational";
+    el.statusDot.setAttribute("aria-hidden", "true");
+
+    return { totalRemediations: totalRemediations, denials: denials, approvals: approvals };
+  }
+
+  function renderTable(rows) {
+    clear(el.throughputBody);
+    var recent = rows.slice(0, 12);
+
+    if (recent.length === 0) {
+      var emptyRow = document.createElement("tr");
+      var emptyCell = document.createElement("td");
+      emptyCell.colSpan = 4;
+      emptyCell.className = "table-empty";
+      emptyCell.textContent = "No data in range";
+      emptyRow.appendChild(emptyCell);
+      el.throughputBody.appendChild(emptyRow);
+      el.throughputCount.textContent = "0 rows";
+      return;
+    }
+
+    recent.forEach(function (row) {
+      var tr = document.createElement("tr");
+      [
+        { value: formatHour(row.hour), numeric: false },
+        { value: formatNumber(row.remediations), numeric: true },
+        { value: formatNumber(row.mttr_minutes, 1), numeric: true },
+        { value: formatNumber(row.p95_minutes, 1), numeric: true }
+      ].forEach(function (cell) {
+        var td = document.createElement("td");
+        td.textContent = cell.value;
+        if (cell.numeric) {
+          td.className = "num";
+        }
+        tr.appendChild(td);
+      });
+      el.throughputBody.appendChild(tr);
+    });
+
+    el.throughputCount.textContent = recent.length + " rows";
+  }
+
+  function renderAudit(rows) {
+    clear(el.auditList);
+    if (rows.length === 0) {
+      var empty = document.createElement("li");
+      empty.className = "audit__empty";
+      empty.textContent = "No policy decisions in range.";
+      el.auditList.appendChild(empty);
+      return;
+    }
+
+    var maxDenials = 1;
+    rows.forEach(function (row) {
+      maxDenials = Math.max(maxDenials, Number(row.denials) || 0);
+    });
+
+    rows.slice(0, 6).forEach(function (row) {
+      var denials = Number(row.denials) || 0;
+      var li = document.createElement("li");
+      li.className = "audit__row";
+
+      var target = document.createElement("span");
+      target.className = "audit__target";
+      target.textContent = String(row.target || "unknown");
+
+      var count = document.createElement("span");
+      count.className = "audit__count";
+      count.textContent = formatNumber(denials);
+
+      var env = document.createElement("span");
+      env.className = "audit__env";
+      env.textContent = String(row.environment || "unknown") + "  /  " +
+        formatNumber(row.denial_rate, 1) + "% denied";
+
+      var bar = document.createElement("span");
+      bar.className = "audit__bar";
+      var fill = document.createElement("span");
+      fill.style.width = Math.max(4, (denials / maxDenials) * 100) + "%";
+      bar.appendChild(fill);
+
+      li.appendChild(target);
+      li.appendChild(count);
+      li.appendChild(env);
+      li.appendChild(bar);
+      el.auditList.appendChild(li);
+    });
+  }
+
+  function renderDensity(rows) {
+    if (!el.density) {
+      return;
+    }
+    clear(el.density);
+    if (rows.length === 0) {
+      return;
+    }
+
+    var recent = rows.slice(0, 24).reverse();
+    var max = 1;
+    recent.forEach(function (row) {
+      max = Math.max(max, Number(row.remediations) || 0);
+    });
+
+    var slot = 1152 / recent.length;
+    recent.forEach(function (row, index) {
+      var value = Number(row.remediations) || 0;
+      var height = Math.max(2, Math.round((value / max) * 16));
+      var rect = document.createElementNS(SVG_NS, "rect");
+      rect.setAttribute("class", "timeline__bar");
+      rect.setAttribute("x", String(24 + index * slot + slot * 0.2));
+      rect.setAttribute("y", String(124 - height));
+      rect.setAttribute("width", String(Math.max(4, slot * 0.6)));
+      rect.setAttribute("height", String(height));
+      el.density.appendChild(rect);
+    });
+  }
+
+  function renderCounts(rows, auditRows, totals) {
+    var counts = {
+      incident: totals.totalRemediations,
+      triage: totals.totalRemediations,
+      policy: totals.denials + totals.approvals,
+      remediation: totals.totalRemediations
+    };
+    Object.keys(counts).forEach(function (stage) {
+      var node = document.querySelector('[data-count="' + stage + '"]');
+      if (node) {
+        node.textContent = formatNumber(counts[stage]);
+      }
+    });
+
+    if (auditRows.length === 0) {
+      el.auditFoot.textContent = "Production requires explicit approval.";
+    } else {
+      el.auditFoot.textContent = "Production requires explicit approval. " +
+        auditRows.length + " environment and target pairs audited.";
+    }
+  }
+
+  function apply(rows, auditRows, mode) {
+    var totals = renderKpis(rows, auditRows);
+    renderTable(rows);
+    renderAudit(auditRows);
+    renderDensity(rows);
+    renderCounts(rows, auditRows, totals);
+
+    el.dataMode.textContent = mode === "live"
+      ? "Live data from Tinybird."
+      : "Sample data. Set TINYBIRD_TOKEN in frontend/config.js to show live data.";
+    el.lastRefresh.textContent = "refreshed " + new Date().toISOString().slice(11, 19) + "Z";
+  }
+
+  function load() {
+    if (isPlaceholder(token)) {
+      apply(demoMttr(), demoAudit(), "demo");
+      return;
+    }
+
+    Promise.all([
+      fetchPipe(config.MTTR_ENDPOINT || "/v0/pipes/mttr_trend.json"),
+      fetchPipe(config.POLICY_AUDIT_ENDPOINT || "/v0/pipes/policy_audit.json")
+    ]).then(function (results) {
+      var rows = results[0] || [];
+      var auditRows = results[1] || [];
+      if (rows.length === 0 && auditRows.length === 0) {
+        apply(demoMttr(), demoAudit(), "demo");
+        return;
+      }
+      apply(rows, auditRows, "live");
+    }).catch(function () {
+      // No console error: the dashboard falls back and says so in the UI.
+      apply(demoMttr(), demoAudit(), "demo");
+    });
+  }
+
+  load();
+  window.setInterval(load, REFRESH_MS);
+}());

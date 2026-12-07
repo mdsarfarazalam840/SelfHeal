@@ -1,0 +1,26 @@
+DESCRIPTION >
+    Executed or skipped remediations. completed_at is the MTTR end timestamp.
+
+SCHEMA >
+    `event_id` String `json:$.event_id`,
+    `remediation_id` String `json:$.remediation_id`,
+    `decision_id` String `json:$.decision_id`,
+    `incident_id` String `json:$.incident_id`,
+    `environment` String `json:$.environment`,
+    `action` String `json:$.action`,
+    `target` String `json:$.target`,
+    `status` String `json:$.status`,
+    `details` String `json:$.details`,
+    `external_url` String `json:$.external_url`,
+    `started_at` Int64 `json:$.started_at`,
+    `completed_at` Int64 `json:$.completed_at`,
+    `schema_version` String `json:$.schema_version`
+
+ENGINE "MergeTree"
+ENGINE_SORTING_KEY "event_id"
+
+KAFKA_CONNECTION_NAME aiven_kafka
+KAFKA_TOPIC remediations
+KAFKA_GROUP_ID tinybird-selfheal-remediations
+KAFKA_VALUE_FORMAT avro
+KAFKA_AUTO_OFFSET_RESET earliest

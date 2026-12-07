@@ -1,0 +1,80 @@
+name: consume-triage
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [selfheal-triage]
+
+permissions:
+  contents: write
+  issues: write
+  models: read
+
+concurrency:
+  group: selfheal-consume-triage
+  cancel-in-progress: false
+
+env:
+  KAFKA_BOOTSTRAP_SERVERS: ${{ secrets.KAFKA_BOOTSTRAP_SERVERS }}
+  KAFKA_USERNAME: ${{ secrets.KAFKA_USERNAME }}
+  KAFKA_PASSWORD: ${{ secrets.KAFKA_PASSWORD }}
+  KAFKA_CA_CERT_BASE64: ${{ secrets.KAFKA_CA_CERT_BASE64 }}
+  KARAPACE_URL: ${{ secrets.KARAPACE_URL }}
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GITHUB_MODELS_MODEL: openai/gpt-4o-mini
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Cache Hugging Face model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2-v1
+
+      - name: Install dependencies
+        run: pip install -r agent/requirements.txt
+
+      - name: Write Kafka CA certificate
+        run: |
+          printf '%s' "${KAFKA_CA_CERT_BASE64}" | base64 -d > /tmp/ca.pem
+          test -s /tmp/ca.pem
+
+      - name: Register Avro schemas
+        run: python -m kafka.register_schemas
+
+      - name: Write handler
+        run: |
+          cat > /tmp/handler_triage.py <<'PY'
+          from agent.triage import handle  # noqa: F401
+          PY
+
+      - name: Poll incidents (max 10, commit after Supabase)
+        run: |
+          python -m kafka.consumer \
+            --topic incidents \
+            --group-id selfheal-triage \
+            --handler /tmp/handler_triage.py:handle \
+            --max-messages 10 \
+            --poll-timeout 10
+
+      - name: Chain policy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/dispatches" -f event_type=selfheal-policy

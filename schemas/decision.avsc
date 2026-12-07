@@ -1,0 +1,23 @@
+{
+  "type": "record",
+  "name": "Decision",
+  "namespace": "ai.selfheal.events",
+  "doc": "OPA policy decision with a machine-readable reason.",
+  "fields": [
+    { "name": "event_id", "type": "string" },
+    { "name": "decision_id", "type": "string" },
+    { "name": "plan_id", "type": "string" },
+    { "name": "incident_id", "type": "string" },
+    { "name": "environment", "type": "string" },
+    { "name": "action", "type": "string" },
+    { "name": "target", "type": "string" },
+    { "name": "approved", "type": "boolean", "doc": "Approval flag presented to OPA." },
+    { "name": "allowed", "type": "boolean" },
+    { "name": "reason", "type": "string", "doc": "Policy reason or joined deny rule identifiers." },
+    { "name": "policy_version", "type": "string" },
+    { "name": "decided_at", "type": "long" },
+    { "name": "rationale", "type": "string", "default": "" },
+    { "name": "runbook_slug", "type": "string", "default": "" },
+    { "name": "schema_version", "type": "string", "default": "1" }
+  ]
+}

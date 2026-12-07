@@ -1,0 +1,148 @@
+name: produce-incident
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: Service name (for example checkout-api)
+        required: true
+        default: checkout-api
+      severity:
+        description: Severity
+        required: true
+        type: choice
+        options: [sev1, sev2, sev3, sev4]
+        default: sev2
+      environment:
+        description: Environment
+        required: true
+        type: choice
+        options: [production, staging, development]
+        default: production
+      title:
+        description: Short incident title
+        required: true
+        default: Elevated 5xx rate on checkout-api
+      description:
+        description: Incident description
+        required: false
+        default: 5xx rate above 2 percent for five minutes.
+      incident_key:
+        description: Optional dedupe key. Same key means same incident_id and event_id.
+        required: false
+        default: ""
+      approved:
+        description: Human approval for a production-target remediation
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: selfheal-produce-incident
+  cancel-in-progress: false
+
+env:
+  KAFKA_BOOTSTRAP_SERVERS: ${{ secrets.KAFKA_BOOTSTRAP_SERVERS }}
+  KAFKA_USERNAME: ${{ secrets.KAFKA_USERNAME }}
+  KAFKA_PASSWORD: ${{ secrets.KAFKA_PASSWORD }}
+  KAFKA_CA_CERT_BASE64: ${{ secrets.KAFKA_CA_CERT_BASE64 }}
+  KARAPACE_URL: ${{ secrets.KARAPACE_URL }}
+
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install "confluent-kafka[avro]>=2.4.0,<3.0.0" requests
+
+      - name: Write Kafka CA certificate
+        run: |
+          printf '%s' "${KAFKA_CA_CERT_BASE64}" | base64 -d > /tmp/ca.pem
+          test -s /tmp/ca.pem
+
+      - name: Register Avro schemas
+        run: python -m kafka.register_schemas
+
+      - name: Build incident payload
+        env:
+          INPUT_SERVICE: ${{ inputs.service }}
+          INPUT_SEVERITY: ${{ inputs.severity }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_DESCRIPTION: ${{ inputs.description }}
+          INPUT_INCIDENT_KEY: ${{ inputs.incident_key }}
+          INPUT_APPROVED: ${{ inputs.approved }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import uuid
+
+          sys.path.insert(0, ".")
+          from kafka.producer import now_ms, stable_id
+
+          service = os.environ["INPUT_SERVICE"].strip()
+          severity = os.environ["INPUT_SEVERITY"].strip().lower()
+          environment = os.environ["INPUT_ENVIRONMENT"].strip().lower()
+          title = os.environ["INPUT_TITLE"].strip()
+          description = os.environ.get("INPUT_DESCRIPTION", "").strip()
+          approved = os.environ.get("INPUT_APPROVED", "false").strip().lower() == "true"
+
+          if severity not in {"sev1", "sev2", "sev3", "sev4"}:
+              raise SystemExit(f"invalid severity: {severity}")
+          if environment not in {"production", "staging", "development"}:
+              raise SystemExit(f"invalid environment: {environment}")
+
+          key = os.environ.get("INPUT_INCIDENT_KEY", "").strip() or (
+              f"{service}|{environment}|{title}|{description}"
+          )
+          incident_id = str(uuid.uuid5(uuid.NAMESPACE_URL, key))
+
+          payload = {
+              "event_id": stable_id("incident", incident_id),
+              "incident_id": incident_id,
+              "service": service,
+              "severity": severity,
+              "title": title,
+              "description": description,
+              "environment": environment,
+              "detected_at": now_ms(),
+              "source": "manual",
+              "runbook_hint": "",
+              "reporter": "produce-incident.yml",
+              "approved": approved,
+              "schema_version": "1",
+          }
+          with open("/tmp/incident.json", "w", encoding="utf-8") as handle:
+              json.dump(payload, handle)
+          print(json.dumps({"incident_id": incident_id, "event_id": payload["event_id"]}))
+          PY
+
+      - name: Produce Avro Incident
+        run: |
+          INCIDENT_ID=$(jq -r .incident_id /tmp/incident.json)
+          python -m kafka.producer \
+            --topic incidents \
+            --payload-file /tmp/incident.json \
+            --key "$INCIDENT_ID"
+
+      - name: Chain triage
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/dispatches" \
+            -f event_type=selfheal-triage \
+            -f "client_payload[source]=produce-incident"

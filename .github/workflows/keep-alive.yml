@@ -1,0 +1,104 @@
+name: keep-alive
+
+# Aiven free-tier Kafka services power off after extended inactivity. A heartbeat
+# every 12 hours keeps the broker and the Karapace registry awake.
+#
+# The heartbeat is intentionally plain JSON: it is not a domain event, it has no
+# Avro subject, and Tinybird does not ingest the heartbeat topic. Domain events
+# still go through AvroSerializer without exception.
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfheal-keep-alive
+  cancel-in-progress: false
+
+env:
+  KAFKA_BOOTSTRAP_SERVERS: ${{ secrets.KAFKA_BOOTSTRAP_SERVERS }}
+  KAFKA_USERNAME: ${{ secrets.KAFKA_USERNAME }}
+  KAFKA_PASSWORD: ${{ secrets.KAFKA_PASSWORD }}
+  KAFKA_CA_CERT_BASE64: ${{ secrets.KAFKA_CA_CERT_BASE64 }}
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Kafka client
+        run: pip install "confluent-kafka>=2.4.0,<3.0.0"
+
+      - name: Produce heartbeat
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import base64
+          import json
+          import os
+          import socket
+          import time
+          from pathlib import Path
+
+          from confluent_kafka import Producer
+
+          ca_path = Path("/tmp/ca.pem")
+          ca_path.write_bytes(base64.b64decode(os.environ["KAFKA_CA_CERT_BASE64"]))
+          if ca_path.stat().st_size == 0:
+              raise SystemExit("CA certificate is empty")
+
+          conf = {
+              "bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"],
+              "security.protocol": "SASL_SSL",
+              "sasl.mechanism": "SCRAM-SHA-256",
+              "sasl.username": os.environ["KAFKA_USERNAME"],
+              "sasl.password": os.environ["KAFKA_PASSWORD"],
+              "ssl.ca.location": str(ca_path),
+              "enable.idempotence": True,
+              "acks": "all",
+              "client.id": "selfheal-keep-alive",
+          }
+
+          producer = Producer(conf)
+          payload = json.dumps({
+              "type": "heartbeat",
+              "sent_at": int(time.time() * 1000),
+              "source": "github-actions",
+              "run_id": os.environ.get("GITHUB_RUN_ID", "local"),
+              "host": socket.gethostname(),
+          }).encode("utf-8")
+
+          errors = []
+
+          def on_delivery(err, msg):
+              if err is not None:
+                  errors.append(str(err))
+              else:
+                  print(json.dumps({
+                      "msg": "heartbeat_delivered",
+                      "partition": msg.partition(),
+                      "offset": msg.offset(),
+                  }))
+
+          producer.produce(
+              topic="heartbeat",
+              key=f"heartbeat-{int(time.time())}".encode("utf-8"),
+              value=payload,
+              on_delivery=on_delivery,
+          )
+          remaining = producer.flush(30)
+          if remaining:
+              raise SystemExit(f"{remaining} heartbeat message(s) not delivered")
+          if errors:
+              raise SystemExit(f"heartbeat delivery failed: {errors[0]}")
+          PY

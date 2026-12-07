@@ -1,0 +1,27 @@
+DESCRIPTION >
+    Raw incident events from the Aiven incidents topic. Avro is decoded through
+    Karapace using the schema registry configured on the aiven_kafka connection.
+
+SCHEMA >
+    `event_id` String `json:$.event_id`,
+    `incident_id` String `json:$.incident_id`,
+    `service` String `json:$.service`,
+    `severity` String `json:$.severity`,
+    `title` String `json:$.title`,
+    `description` String `json:$.description`,
+    `environment` String `json:$.environment`,
+    `detected_at` Int64 `json:$.detected_at`,
+    `source` String `json:$.source`,
+    `runbook_hint` String `json:$.runbook_hint`,
+    `reporter` String `json:$.reporter`,
+    `approved` Bool `json:$.approved`,
+    `schema_version` String `json:$.schema_version`
+
+ENGINE "MergeTree"
+ENGINE_SORTING_KEY "event_id"
+
+KAFKA_CONNECTION_NAME aiven_kafka
+KAFKA_TOPIC incidents
+KAFKA_GROUP_ID tinybird-selfheal-incidents
+KAFKA_VALUE_FORMAT avro
+KAFKA_AUTO_OFFSET_RESET earliest

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>SelfHeal operations</title>
+  <meta name="description" content="Remediation time, policy audit, and event stream for the SelfHeal platform.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__left">
+      <span class="wordmark">SelfHeal</span>
+      <span class="topbar__env">production</span>
+    </div>
+    <div class="topbar__right">
+      <span class="status-dot status-dot--success" id="status-dot" aria-hidden="true"></span>
+      <span class="status-text" id="status-text">All systems operational</span>
+    </div>
+  </header>
+
+  <main class="canvas">
+    <section class="timeline" aria-labelledby="timeline-title">
+      <div class="section-head">
+        <h2 class="section-title" id="timeline-title">Event stream</h2>
+        <span class="meta" id="timeline-range">last 24 hours</span>
+      </div>
+
+      <svg id="timeline" class="timeline__svg" viewBox="0 0 1200 128" role="img"
+           aria-labelledby="timeline-svg-title timeline-svg-desc">
+        <title id="timeline-svg-title">SelfHeal remediation stages</title>
+        <desc id="timeline-svg-desc">Incident, triage, policy, and remediation stages with hourly remediation density.</desc>
+        <line class="timeline__rail" x1="24" y1="48" x2="1176" y2="48"></line>
+        <g class="timeline__stage" data-stage="incident">
+          <circle class="timeline__node timeline__node--done" cx="150" cy="48" r="4"></circle>
+          <text class="timeline__label" x="150" y="76" text-anchor="middle">Incident</text>
+          <text class="timeline__count" x="150" y="96" text-anchor="middle" data-count="incident">--</text>
+        </g>
+        <g class="timeline__stage" data-stage="triage">
+          <circle class="timeline__node timeline__node--done" cx="450" cy="48" r="4"></circle>
+          <text class="timeline__label" x="450" y="76" text-anchor="middle">Triage</text>
+          <text class="timeline__count" x="450" y="96" text-anchor="middle" data-count="triage">--</text>
+        </g>
+        <g class="timeline__stage" data-stage="policy">
+          <circle class="timeline__node timeline__node--done" cx="750" cy="48" r="4"></circle>
+          <text class="timeline__label" x="750" y="76" text-anchor="middle">Policy</text>
+          <text class="timeline__count" x="750" y="96" text-anchor="middle" data-count="policy">--</text>
+        </g>
+        <g class="timeline__stage" data-stage="remediation">
+          <circle class="timeline__node timeline__node--done" cx="1050" cy="48" r="4"></circle>
+          <text class="timeline__label" x="1050" y="76" text-anchor="middle">Remediation</text>
+          <text class="timeline__count" x="1050" y="96" text-anchor="middle" data-count="remediation">--</text>
+        </g>
+        <g id="timeline-density" class="timeline__density"></g>
+      </svg>
+
+      <p class="meta timeline__note" id="data-mode" aria-live="polite">Connecting to Tinybird.</p>
+    </section>
+
+    <section class="kpi-row" aria-label="Key indicators">
+      <div class="kpi">
+        <p class="kpi__label">Mean time to remediation</p>
+        <p class="kpi__value kpi__value--mttr" id="mttr-value">--</p>
+        <p class="kpi__unit">minutes</p>
+        <p class="kpi__meta" id="mttr-meta">last 24 hours</p>
+      </div>
+      <div class="kpi">
+        <p class="kpi__label">Remediations</p>
+        <p class="kpi__value" id="remediation-value">--</p>
+        <p class="kpi__meta">succeeded actions</p>
+      </div>
+      <div class="kpi">
+        <p class="kpi__label">Policy denials</p>
+        <p class="kpi__value" id="denial-value">--</p>
+        <p class="kpi__meta" id="denial-meta">all environments</p>
+      </div>
+      <div class="kpi">
+        <p class="kpi__label">Automation rate</p>
+        <p class="kpi__value" id="automation-value">--</p>
+        <p class="kpi__meta">approved across decisions</p>
+      </div>
+    </section>
+
+    <div class="body-grid">
+      <section class="panel" aria-labelledby="throughput-title">
+        <div class="panel__head">
+          <h2 class="section-title" id="throughput-title">Remediation throughput</h2>
+          <span class="meta" id="throughput-count">-- rows</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Hour</th>
+                <th scope="col" class="num">Remediations</th>
+                <th scope="col" class="num">MTTR min</th>
+                <th scope="col" class="num">P95 min</th>
+              </tr>
+            </thead>
+            <tbody id="throughput-body">
+              <tr>
+                <td colspan="4" class="table-empty">No data in range</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="audit-title">
+        <div class="panel__head">
+          <h2 class="section-title" id="audit-title">Policy audit</h2>
+          <span class="meta">denials by target</span>
+        </div>
+        <ul class="audit" id="audit-list">
+          <li class="audit__empty">No policy decisions in range.</li>
+        </ul>
+        <p class="audit__foot" id="audit-foot">Production requires explicit approval.</p>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <span>SelfHeal 1.0.0</span>
+      <span id="last-refresh">never refreshed</span>
+      <span>Source: Tinybird pipes</span>
+    </footer>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

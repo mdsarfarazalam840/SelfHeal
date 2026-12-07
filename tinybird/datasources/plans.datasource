@@ -1,0 +1,28 @@
+DESCRIPTION >
+    Remediation plans produced by the triage agent.
+
+SCHEMA >
+    `event_id` String `json:$.event_id`,
+    `plan_id` String `json:$.plan_id`,
+    `incident_id` String `json:$.incident_id`,
+    `service` String `json:$.service`,
+    `environment` String `json:$.environment`,
+    `action` String `json:$.action`,
+    `target` String `json:$.target`,
+    `rationale` String `json:$.rationale`,
+    `confidence` Float64 `json:$.confidence`,
+    `runbook_slug` String `json:$.runbook_slug`,
+    `comment_body` String `json:$.comment_body`,
+    `approved` Bool `json:$.approved`,
+    `agent_version` String `json:$.agent_version`,
+    `schema_version` String `json:$.schema_version`,
+    `created_at` Int64 `json:$.created_at`
+
+ENGINE "MergeTree"
+ENGINE_SORTING_KEY "event_id"
+
+KAFKA_CONNECTION_NAME aiven_kafka
+KAFKA_TOPIC plans
+KAFKA_GROUP_ID tinybird-selfheal-plans
+KAFKA_VALUE_FORMAT avro
+KAFKA_AUTO_OFFSET_RESET earliest

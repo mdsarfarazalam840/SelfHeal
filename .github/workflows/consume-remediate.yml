@@ -1,0 +1,259 @@
+name: consume-remediate
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [selfheal-remediate]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: selfheal-consume-remediate
+  cancel-in-progress: false
+
+env:
+  KAFKA_BOOTSTRAP_SERVERS: ${{ secrets.KAFKA_BOOTSTRAP_SERVERS }}
+  KAFKA_USERNAME: ${{ secrets.KAFKA_USERNAME }}
+  KAFKA_PASSWORD: ${{ secrets.KAFKA_PASSWORD }}
+  KAFKA_CA_CERT_BASE64: ${{ secrets.KAFKA_CA_CERT_BASE64 }}
+  KARAPACE_URL: ${{ secrets.KARAPACE_URL }}
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  remediate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install "confluent-kafka[avro]>=2.4.0,<3.0.0" requests
+
+      - name: Write Kafka CA certificate
+        run: |
+          printf '%s' "${KAFKA_CA_CERT_BASE64}" | base64 -d > /tmp/ca.pem
+          test -s /tmp/ca.pem
+
+      - name: Register Avro schemas
+        run: python -m kafka.register_schemas
+
+      - name: Write handler
+        run: |
+          cat > /tmp/handler_remediate.py <<'PY'
+          import json
+          import os
+          import subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          import requests
+
+          from kafka.producer import now_ms, produce_event, stable_id
+
+          RUNBOOK_PATH = os.environ.get("SELFHEAL_RUNBOOK_PATH", "runbooks/example_incident.md")
+          BASE_BRANCH = os.environ.get("SELFHEAL_BASE_BRANCH", "main")
+
+
+          def sh(args, input_text=None, check=True):
+              completed = subprocess.run(args, input=input_text, capture_output=True, text=True)
+              if check and completed.returncode != 0:
+                  raise RuntimeError(
+                      f"command failed ({completed.returncode}): {' '.join(args)}\n"
+                      f"{completed.stderr[-1500:]}"
+                  )
+              return completed
+
+
+          def supabase_rpc(function_name, payload):
+              base = os.environ["SUPABASE_URL"].rstrip("/")
+              key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+              response = requests.post(
+                  f"{base}/rest/v1/rpc/{function_name}",
+                  json=payload,
+                  headers={
+                      "apikey": key,
+                      "Authorization": f"Bearer {key}",
+                      "Content-Type": "application/json",
+                  },
+                  timeout=30,
+              )
+              if response.status_code >= 300:
+                  raise RuntimeError(
+                      f"supabase rpc {function_name} failed: "
+                      f"{response.status_code} {response.text[:400]}"
+                  )
+
+
+          def ensure_tracking_issue():
+              listed = sh([
+                  "gh", "issue", "list", "--label", "selfheal", "--state", "open",
+                  "--json", "number", "--jq", ".[0].number // empty",
+              ])
+              number = listed.stdout.strip()
+              if number:
+                  return int(number)
+
+              created = sh([
+                  "gh", "issue", "create",
+                  "--title", "SelfHeal remediation log",
+                  "--body", "Automated remediation summaries. One comment per decision.",
+                  "--label", "selfheal",
+              ])
+              return int(created.stdout.strip().rstrip("/").split("/")[-1])
+
+
+          def comment_once(decision):
+              marker = f"<!-- selfheal:{decision['decision_id']} -->"
+              number = ensure_tracking_issue()
+              existing = sh([
+                  "gh", "issue", "view", str(number),
+                  "--json", "comments", "--jq", ".comments[].body",
+              ])
+              if marker in existing.stdout:
+                  return f"issue comment already present on #{number}"
+
+              body = "\n".join([
+                  marker,
+                  f"### SelfHeal remediation: {decision['incident_id']}",
+                  "",
+                  f"- Decision: `{decision['decision_id']}`",
+                  f"- Action: `{decision['action']}`",
+                  f"- Target: `{decision['target']}`",
+                  f"- Policy: `{decision['policy_version']}`",
+                  f"- Confidence rationale: {decision.get('rationale') or 'n/a'}",
+                  "",
+                  "No infrastructure was changed. This comment records the approved plan.",
+              ])
+              sh(["gh", "issue", "comment", str(number), "--body-file", "-"], input_text=body)
+              return f"commented on issue #{number}"
+
+
+          def runbook_pr_once(decision):
+              branch = "selfheal/{}-{}".format(
+                  decision["incident_id"][:8], decision["decision_id"][:8]
+              )
+              existing = sh([
+                  "gh", "pr", "list", "--head", branch, "--state", "open",
+                  "--json", "url", "--jq", ".[0].url // empty",
+              ])
+              if existing.stdout.strip():
+                  return existing.stdout.strip()
+
+              path = Path(RUNBOOK_PATH)
+              if not path.is_file():
+                  raise RuntimeError(f"runbook not found: {RUNBOOK_PATH}")
+
+              sh(["git", "config", "user.name", "selfheal-bot"])
+              sh(["git", "config", "user.email", "selfheal-bot@users.noreply.github.com"])
+              sh(["git", "fetch", "origin", BASE_BRANCH])
+              sh(["git", "checkout", "-B", branch, f"origin/{BASE_BRANCH}"])
+
+              stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              note = "\n".join([
+                  "",
+                  f"## SelfHeal remediation {stamp}",
+                  "",
+                  f"- Incident: `{decision['incident_id']}`",
+                  f"- Decision: `{decision['decision_id']}`",
+                  f"- Action: `{decision['action']}`",
+                  f"- Rationale: {decision.get('rationale') or 'n/a'}",
+                  "",
+              ])
+              current = path.read_text(encoding="utf-8").rstrip()
+              path.write_text(current + "\n" + note, encoding="utf-8")
+
+              sh(["git", "add", str(path)])
+              sh(["git", "commit", "-m", f"docs(runbook): record remediation for {decision['incident_id']}"])
+              sh(["git", "push", "--force", "origin", branch])
+
+              created = sh([
+                  "gh", "pr", "create",
+                  "--title", f"Runbook update for {decision['incident_id']}",
+                  "--body", f"Captures SelfHeal decision `{decision['decision_id']}`.\n\nNo infrastructure changes.",
+                  "--head", branch,
+                  "--base", BASE_BRANCH,
+              ])
+              return created.stdout.strip()
+
+
+          def execute(decision):
+              if not decision.get("allowed"):
+                  return "denied", f"policy denied: {decision.get('reason', 'no reason')}", ""
+
+              action = decision.get("action")
+              if action == "comment_on_issue":
+                  return "succeeded", comment_once(decision), ""
+              if action == "open_runbook_pr":
+                  url = runbook_pr_once(decision)
+                  return "succeeded", "runbook pull request ready", url
+              raise RuntimeError(f"action not executable: {action}")
+
+
+          def handle(decision):
+              started_at = int(decision.get("decided_at") or now_ms())
+              try:
+                  status, details, external_url = execute(decision)
+              except Exception as exc:
+                  status, details, external_url = "failed", f"{type(exc).__name__}: {exc}", ""
+
+              remediation_id = stable_id("remediation", decision["decision_id"], "remediate-v1")
+              event = {
+                  "event_id": stable_id("remediation-event", remediation_id),
+                  "remediation_id": remediation_id,
+                  "decision_id": decision["decision_id"],
+                  "incident_id": decision["incident_id"],
+                  "environment": decision.get("environment", ""),
+                  "action": decision.get("action", ""),
+                  "target": decision.get("target", ""),
+                  "status": status,
+                  "details": details[:4000],
+                  "external_url": external_url[:1000],
+                  "started_at": started_at,
+                  "completed_at": now_ms(),
+                  "schema_version": "1",
+              }
+
+              # Supabase first. The consumer commits only after this returns.
+              supabase_rpc("write_remediation_read_model", {"p": event})
+              delivered = produce_event("remediations", event, key=event["incident_id"])
+              print(json.dumps({
+                  "level": "info",
+                  "msg": "remediation_written",
+                  "incident_id": event["incident_id"],
+                  "remediation_id": event["remediation_id"],
+                  "status": status,
+                  "details": details,
+                  "offset": delivered.get("offset"),
+              }, sort_keys=True))
+          PY
+
+      - name: Ensure remediation label
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh label create selfheal --color 0e8a16 --description "SelfHeal remediation log" --force
+
+      - name: Poll decisions (max 10, commit after Supabase)
+        run: |
+          python -m kafka.consumer \
+            --topic decisions \
+            --group-id selfheal-remediate \
+            --handler /tmp/handler_remediate.py:handle \
+            --max-messages 10 \
+            --poll-timeout 10

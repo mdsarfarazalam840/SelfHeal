@@ -1,0 +1,28 @@
+DESCRIPTION >
+    OPA policy decisions, including denials and their machine-readable reasons.
+
+SCHEMA >
+    `event_id` String `json:$.event_id`,
+    `decision_id` String `json:$.decision_id`,
+    `plan_id` String `json:$.plan_id`,
+    `incident_id` String `json:$.incident_id`,
+    `environment` String `json:$.environment`,
+    `action` String `json:$.action`,
+    `target` String `json:$.target`,
+    `approved` Bool `json:$.approved`,
+    `allowed` Bool `json:$.allowed`,
+    `reason` String `json:$.reason`,
+    `policy_version` String `json:$.policy_version`,
+    `decided_at` Int64 `json:$.decided_at`,
+    `rationale` String `json:$.rationale`,
+    `runbook_slug` String `json:$.runbook_slug`,
+    `schema_version` String `json:$.schema_version`
+
+ENGINE "MergeTree"
+ENGINE_SORTING_KEY "event_id"
+
+KAFKA_CONNECTION_NAME aiven_kafka
+KAFKA_TOPIC decisions
+KAFKA_GROUP_ID tinybird-selfheal-decisions
+KAFKA_VALUE_FORMAT avro
+KAFKA_AUTO_OFFSET_RESET earliest

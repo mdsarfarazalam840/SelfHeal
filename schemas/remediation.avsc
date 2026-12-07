@@ -1,0 +1,21 @@
+{
+  "type": "record",
+  "name": "Remediation",
+  "namespace": "ai.selfheal.events",
+  "doc": "Executed (or skipped) remediation with timestamps used to compute MTTR.",
+  "fields": [
+    { "name": "event_id", "type": "string" },
+    { "name": "remediation_id", "type": "string" },
+    { "name": "decision_id", "type": "string" },
+    { "name": "incident_id", "type": "string" },
+    { "name": "environment", "type": "string" },
+    { "name": "action", "type": "string" },
+    { "name": "target", "type": "string" },
+    { "name": "status", "type": "string", "doc": "succeeded, failed, or denied." },
+    { "name": "details", "type": "string" },
+    { "name": "external_url", "type": "string", "default": "" },
+    { "name": "started_at", "type": "long", "doc": "Execution start, epoch milliseconds UTC." },
+    { "name": "completed_at", "type": "long", "doc": "Execution end, epoch milliseconds UTC. MTTR end timestamp." },
+    { "name": "schema_version", "type": "string", "default": "1" }
+  ]
+}
