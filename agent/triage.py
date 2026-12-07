@@ -27,7 +27,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from kafka.producer import now_ms, produce_event, stable_id
-from agent.supabase_client import auth_headers
+from agent.supabase_client import auth_headers, key_shape
 
 GITHUB_MODELS_BASE_URL = "https://models.github.ai/inference"
 GITHUB_MODELS_MODEL = os.environ.get("GITHUB_MODELS_MODEL", "openai/gpt-4o-mini")
@@ -331,7 +331,7 @@ def seed_runbooks() -> None:
         if response.status_code >= 300:
             raise RuntimeError(
                 f"runbook seed failed for {path.name}: "
-                f"{response.status_code} {response.text[:400]}"
+                f"{response.status_code} {response.text[:400]} [{key_shape()}]"
             )
         print(json.dumps({"level": "info", "msg": "runbook_seeded", "slug": path.stem}))
 
