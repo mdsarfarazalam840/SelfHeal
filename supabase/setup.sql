@@ -6,6 +6,10 @@
 -- so a redelivered Kafka event can never create a second row.
 
 create extension if not exists pgcrypto;
+-- Supabase installs pgvector into the "extensions" schema, not "public". Every
+-- function below therefore pins search_path explicitly; the vector-typed
+-- functions must include "extensions" or the body cannot resolve vector(384)
+-- or the <=> operator (error 42704: type "vector" does not exist).
 create extension if not exists vector;
 
 -- ---------------------------------------------------------------------------
@@ -207,7 +211,9 @@ returns table (
 language sql
 stable
 security definer
-set search_path = public
+-- "extensions" is required: pgvector lives there on Supabase, and the body is
+-- parsed with this search_path, so public alone fails with 42704.
+set search_path = public, extensions
 as $$
     select
         r.id,
@@ -240,3 +246,7 @@ grant all on public.incident_read_model to service_role;
 grant all on public.decision_read_model to service_role;
 grant all on public.remediation_read_model to service_role;
 grant all on public.runbooks to service_role;
+
+-- PostgREST caches function signatures. Reload it so the RPC writers are visible
+-- immediately; without this the first call can still return PGRST202.
+notify pgrst, 'reload schema';

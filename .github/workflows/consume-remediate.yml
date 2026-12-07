@@ -68,6 +68,7 @@ jobs:
           import requests
 
           from kafka.producer import now_ms, produce_event, stable_id
+          from agent.supabase_client import auth_headers
 
           RUNBOOK_PATH = os.environ.get("SELFHEAL_RUNBOOK_PATH", "runbooks/example_incident.md")
           BASE_BRANCH = os.environ.get("SELFHEAL_BASE_BRANCH", "main")
@@ -85,15 +86,10 @@ jobs:
 
           def supabase_rpc(function_name, payload):
               base = os.environ["SUPABASE_URL"].rstrip("/")
-              key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
               response = requests.post(
                   f"{base}/rest/v1/rpc/{function_name}",
                   json=payload,
-                  headers={
-                      "apikey": key,
-                      "Authorization": f"Bearer {key}",
-                      "Content-Type": "application/json",
-                  },
+                  headers=auth_headers(),
                   timeout=30,
               )
               if response.status_code >= 300:

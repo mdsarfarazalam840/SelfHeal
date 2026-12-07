@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from kafka.producer import now_ms, produce_event, stable_id
+from agent.supabase_client import auth_headers
 
 GITHUB_MODELS_BASE_URL = "https://models.github.ai/inference"
 GITHUB_MODELS_MODEL = os.environ.get("GITHUB_MODELS_MODEL", "openai/gpt-4o-mini")
@@ -53,15 +54,10 @@ class TriageState(TypedDict, total=False):
 
 def supabase_rpc(function_name: str, payload: dict[str, Any]) -> Any:
     base = os.environ["SUPABASE_URL"].rstrip("/")
-    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
     response = requests.post(
         f"{base}/rest/v1/rpc/{function_name}",
         json=payload,
-        headers={
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-        },
+        headers=auth_headers(),
         timeout=30,
     )
     if response.status_code >= 300:
@@ -312,7 +308,6 @@ def seed_runbooks() -> None:
         raise RuntimeError(f"runbook directory not found: {RUNBOOK_DIR}")
 
     base = os.environ["SUPABASE_URL"].rstrip("/")
-    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 
     for path in sorted(RUNBOOK_DIR.glob("*.md")):
         content = path.read_text(encoding="utf-8")
@@ -330,12 +325,7 @@ def seed_runbooks() -> None:
         response = requests.post(
             f"{base}/rest/v1/runbooks?on_conflict=slug",
             json=body,
-            headers={
-                "apikey": key,
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-                "Prefer": "resolution=merge-duplicates,return=minimal",
-            },
+            headers=auth_headers(Prefer="resolution=merge-duplicates,return=minimal"),
             timeout=60,
         )
         if response.status_code >= 300:

@@ -1,0 +1,56 @@
+"""PostgREST access helper shared by the agent and the workflow handlers.
+
+Supabase issues two shapes of server key and they need different headers:
+
+  * legacy ``service_role`` JWT (starts with ``eyJ``): ``apikey`` plus
+    ``Authorization: Bearer``.
+  * new secret key (``sb_secret_...``): ``apikey`` only. The platform tries to
+    parse the ``Authorization`` header as a JWT and rejects opaque keys with
+    ``401 Invalid API key``, so sending both breaks the request.
+
+Keeping this in one place means the triage agent, the runbook seeder, and the
+policy/remediate handlers all authenticate the same way.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import requests
+
+
+def service_key() -> str:
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not key:
+        raise RuntimeError("SUPABASE_SERVICE_ROLE_KEY is not set")
+    return key
+
+
+def auth_headers(key: str | None = None, **extra: str) -> dict[str, str]:
+    """Headers for a trusted server call, valid for both key shapes."""
+    key = (key or service_key()).strip()
+    headers = {"apikey": key, "Content-Type": "application/json"}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {key}"
+    headers.update(extra)
+    return headers
+
+
+def rpc(function_name: str, payload: dict[str, Any], timeout: int = 30) -> Any:
+    """Call a PostgREST RPC and raise on any non-2xx response."""
+    base = os.environ["SUPABASE_URL"].rstrip("/")
+    response = requests.post(
+        f"{base}/rest/v1/rpc/{function_name}",
+        json=payload,
+        headers=auth_headers(),
+        timeout=timeout,
+    )
+    if response.status_code >= 300:
+        raise RuntimeError(
+            f"supabase rpc {function_name} failed: "
+            f"{response.status_code} {response.text[:500]}"
+        )
+    if not response.content:
+        return None
+    return response.json()
