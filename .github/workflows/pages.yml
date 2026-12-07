@@ -1,0 +1,79 @@
+name: pages
+
+# Publishes frontend/ to GitHub Pages.
+#
+# The Tinybird read token is injected into config.js at deploy time from the
+# TINYBIRD_TOKEN secret, so no credential is committed. The token is a static
+# pipe token scoped to READ on mttr_trend and policy_audit; it is public to
+# anyone who loads the deployed page, which is why it must never be broader.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Inject Tinybird read token
+        env:
+          TINYBIRD_TOKEN: ${{ secrets.TINYBIRD_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+
+          token = os.environ.get("TINYBIRD_TOKEN", "").strip()
+          if not token:
+              raise SystemExit("TINYBIRD_TOKEN secret is not set")
+
+          path = pathlib.Path("frontend/config.js")
+          text = path.read_text(encoding="utf-8")
+          if '"__TINYBIRD_TOKEN__"' not in text:
+              raise SystemExit("config.js placeholder __TINYBIRD_TOKEN__ is missing")
+
+          path.write_text(
+              text.replace('"__TINYBIRD_TOKEN__"', json.dumps(token)),
+              encoding="utf-8",
+          )
+          # Length only: proves injection worked without printing the secret.
+          print(f"injected token length={len(token)}")
+          PY
+
+      - name: Fail on leftover placeholder
+        run: |
+          if grep -q "__TINYBIRD_TOKEN__" frontend/config.js; then
+            echo "config.js still contains the placeholder"; exit 1
+          fi
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

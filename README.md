@@ -218,39 +218,20 @@ python -m http.server 8000
 The page renders sample data until `TINYBIRD_TOKEN` in `frontend/config.js` is a real
 token. The console stays clean in both modes.
 
-For GitHub Pages, the branch source supports only `/` or `/docs`. Pick one:
+For GitHub Pages, `.github/workflows/pages.yml` publishes `frontend/` on every
+push that touches it. The workflow injects `TINYBIRD_TOKEN` from the repository
+secret into `frontend/config.js` at deploy time, so no token is committed:
 
-- Copy `frontend/` to `docs/` and set Pages to `main` / `/docs`, or
-- Add the following workflow once, then set Pages to "GitHub Actions".
-
-```yaml
-name: pages
-on:
-  push:
-    branches: [main]
-    paths: ["frontend/**"]
-  workflow_dispatch:
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: frontend
-      - uses: actions/deploy-pages@v4
+```bash
+gh secret set TINYBIRD_TOKEN --repo <owner>/<repo>
 ```
 
-`config.js` ships with `TINYBIRD_TOKEN: "__TINYBIRD_TOKEN__"`. Replace the placeholder
-in the deployed copy. The token is public to anyone who loads the page, so scope it to
-read-only access on the two pipes.
+Set Pages to **GitHub Actions** under Settings > Pages once. The deployed copy is
+public; the token is the read-only `selfheal_dashboard_read` pipe token, so keep it
+scoped to READ on those two endpoints and never replace it with an admin token.
+
+Commit no token: `config.js` keeps `TINYBIRD_TOKEN: "__TINYBIRD_TOKEN__"` and the
+workflow refuses to deploy while the placeholder is still present.
 
 ## 7. Verification
 

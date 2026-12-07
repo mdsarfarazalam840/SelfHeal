@@ -5,7 +5,7 @@
  * load this page, so create a scoped read-only token, never an admin token.
  */
 window.SELFHEAL_CONFIG = {
-  TINYBIRD_HOST: "https://api.tinybird.co",
+  TINYBIRD_HOST: "https://api.eu-central-1.aws.tinybird.co",
   TINYBIRD_TOKEN: "__TINYBIRD_TOKEN__",
   MTTR_ENDPOINT: "/v0/pipes/mttr_trend.json",
   POLICY_AUDIT_ENDPOINT: "/v0/pipes/policy_audit.json",

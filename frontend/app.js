@@ -58,11 +58,11 @@
   }
 
   function fetchPipe(path) {
-    var url = host + path;
-    return fetch(url, {
-      headers: { Authorization: "Bearer " + token },
-      cache: "no-store"
-    }).then(function (response) {
+    // The token travels as a query parameter, not an Authorization header: the
+    // page is a static site on another origin, and a plain GET needs no CORS
+    // preflight. The token is a read-only pipe token and is public by design.
+    var url = host + path + "?token=" + encodeURIComponent(token);
+    return fetch(url, { cache: "no-store" }).then(function (response) {
       if (!response.ok) {
         throw new Error("Tinybird " + response.status + " for " + path);
       }
