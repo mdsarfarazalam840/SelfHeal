@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -101,4 +101,12 @@ jobs:
 
       - name: Deploy
         id: deployment
+        # deploy-pages occasionally cannot see the artifact it just uploaded
+        # ("No artifacts named github-pages"). Retry once instead of a red run.
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Deploy (retry after artifact flake)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
