@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>SelfHeal diagrams</title>
+  <meta name="description" content="Interactive architecture and data-flow diagrams for the SelfHeal remediation platform.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #11161d;
+      --rule: #232a34;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3fb950;
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--bg); }
+    body {
+      margin: 0;
+      padding: 48px 24px 72px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 15px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    .page { max-width: 880px; margin: 0 auto; }
+    header { border-bottom: 1px solid var(--rule); padding-bottom: 24px; margin-bottom: 32px; }
+    h1 { font-size: 28px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 8px; }
+    .lede { color: var(--muted); margin: 0; max-width: 62ch; }
+    .meta {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 16px;
+    }
+    .meta span + span::before { content: " · "; }
+    h2 {
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin: 40px 0 12px;
+    }
+    ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+    li { border-bottom: 1px solid var(--rule); }
+    a.row {
+      display: flex;
+      gap: 16px;
+      align-items: baseline;
+      padding: 18px 4px;
+      text-decoration: none;
+      color: inherit;
+    }
+    a.row:hover .name { color: var(--accent); }
+    a.row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .name { font-weight: 500; color: var(--text); }
+    .what { color: var(--muted); font-size: 14px; }
+    .arrow {
+      margin-left: auto;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    p.note { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+    code {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    footer {
+      border-top: 1px solid var(--rule);
+      margin-top: 48px;
+      padding-top: 20px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    footer a { color: var(--muted); }
+    footer a:hover { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <h1>SelfHeal diagrams</h1>
+      <p class="lede">
+        Two views of the same system: the components that run it, and the data that
+        moves through it. Every box and arrow is traced to a file in the repository,
+        and each viewer exposes that source when you focus a node.
+      </p>
+      <p class="meta">
+        <span>event-sourced AIOps</span>
+        <span>Kafka · Tinybird · Supabase · OPA</span>
+        <span>revision 57a5cec</span>
+      </p>
+    </header>
+
+    <h2>Interactive</h2>
+    <ul>
+      <li>
+        <a class="row" href="selfheal-architecture.html">
+          <span class="name">Architecture</span>
+          <span class="what">14 components, 18 relationships, trust boundaries</span>
+          <span class="arrow">open</span>
+        </a>
+      </li>
+      <li>
+        <a class="row" href="selfheal-dataflow.html">
+          <span class="name">Data flow</span>
+          <span class="what">five stages, one log, two projections</span>
+          <span class="arrow">open</span>
+        </a>
+      </li>
+    </ul>
+    <p class="note">
+      Hover a box for its passport: the claim, the files behind it, and the exact
+      lines. <code>Live</code> animates the traced path, <code>Still</code> freezes it,
+      and <code>Export</code> saves the current view as SVG.
+    </p>
+
+    <h2>Static</h2>
+    <ul>
+      <li>
+        <a class="row" href="../docs/diagrams/selfheal-architecture.svg">
+          <span class="name">Architecture, SVG</span>
+          <span class="what">what the README embeds</span>
+          <span class="arrow">svg</span>
+        </a>
+      </li>
+      <li>
+        <a class="row" href="../docs/diagrams/selfheal-dataflow.svg">
+          <span class="name">Data flow, SVG</span>
+          <span class="what">what the README embeds</span>
+          <span class="arrow">svg</span>
+        </a>
+      </li>
+    </ul>
+
+    <h2>Platform</h2>
+    <ul>
+      <li>
+        <a class="row" href="../">
+          <span class="name">Dashboard</span>
+          <span class="what">MTTR, policy audit, per-stage counts</span>
+          <span class="arrow">open</span>
+        </a>
+      </li>
+      <li>
+        <a class="row" href="https://github.com/mdsarfarazalam840/SelfHeal">
+          <span class="name">Repository</span>
+          <span class="what">source, rules, workflows</span>
+          <span class="arrow">github</span>
+        </a>
+      </li>
+    </ul>
+
+    <footer>
+      Generated with Archify from source-checked JSON. The dashboard token is not
+      used on these pages; they are static files.
+    </footer>
+  </div>
+</body>
+</html>

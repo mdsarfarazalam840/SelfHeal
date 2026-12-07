@@ -13,6 +13,10 @@ creating a second record.
 
 ![SelfHeal platform architecture](docs/diagrams/selfheal-architecture.svg)
 
+Live, interactive versions of both figures are published on GitHub Pages:
+**[SelfHeal diagrams](https://mdsaifedu.eu.cc/SelfHeal/diagrams/)** —
+hover any box for the files behind the claim, and toggle `Live` to animate a path.
+
 ## Data flow
 
 One log, two projections. Supabase answers "what is true now", one row per
@@ -427,11 +431,17 @@ fix the `event_id` derivation instead.
 
 ## Diagrams
 
-`docs/diagrams/selfheal-architecture.svg` and `docs/diagrams/selfheal-dataflow.svg`
-are generated from source-checked Archify JSON and verified against the committed
-revision, so every box and arrow is traceable to a file in this repository. The
-editable sources live outside the repository history in `.archify/` (gitignored).
-Regenerate either figure with the Archify CLI:
+Both figures are generated from source-checked Archify JSON and verified against
+the committed revision, so every box and arrow is traceable to a file in this
+repository. There are two published forms:
+
+| Form | Location | Use |
+|---|---|---|
+| Interactive viewer | [`diagrams/`](diagrams/) → <https://mdsaifedu.eu.cc/SelfHeal/diagrams/> | passports with source lines, Live/Still, SVG export |
+| Static SVG | `docs/diagrams/*.svg` | what the README embeds, readable without JavaScript |
+
+The editable candidates live outside the repository history in `.archify/`
+(gitignored). Regenerate either figure with the Archify CLI:
 
 ```bash
 node ~/.agents/skills/archify/bin/archify.mjs finalize architecture <candidate.json> <out.html> --repo-root .

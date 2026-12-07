@@ -1,6 +1,9 @@
 name: pages
 
-# Publishes frontend/ to GitHub Pages.
+# Publishes frontend/ and diagrams/ to GitHub Pages.
+#
+# The dashboard is the site root; the interactive Archify viewers live under
+# /diagrams/ and the SVG figures the README embeds under /docs/diagrams/.
 #
 # The Tinybird read token is injected into config.js at deploy time from the
 # TINYBIRD_TOKEN secret, so no credential is committed. The token is a static
@@ -12,6 +15,8 @@ on:
     branches: [main]
     paths:
       - "frontend/**"
+      - "diagrams/**"
+      - "docs/diagrams/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -91,13 +96,28 @@ jobs:
           print(f"assets versioned as ?v={version}")
           PY
 
+      # The dashboard is the site root. The interactive diagram viewers and the
+      # SVG figures the README embeds are published beside it, so one Pages site
+      # serves the whole story.
+      - name: Stage site (dashboard + diagrams)
+        run: |
+          mkdir -p _site/diagrams _site/docs/diagrams
+          cp -r frontend/. _site/
+          cp diagrams/index.html \
+             diagrams/selfheal-architecture.html \
+             diagrams/selfheal-dataflow.html _site/diagrams/
+          cp docs/diagrams/*.svg _site/docs/diagrams/
+          test -s _site/diagrams/selfheal-architecture.html
+          test -s _site/diagrams/selfheal-dataflow.html
+          find _site -maxdepth 2 -type f | sort
+
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: frontend
+          path: _site
 
       - name: Deploy
         id: deployment
