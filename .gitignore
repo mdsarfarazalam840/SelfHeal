@@ -12,5 +12,8 @@ __pycache__/
 *.pyc
 .venv/
 
+# Certificates
+*.pem
+
 # Editors and OS
 .DS_Store
