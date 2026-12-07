@@ -39,3 +39,10 @@ Record the page time in the incident summary so MTTR reflects human handoff.
 - Decision: `a45590fe-108b-5365-9130-9235e5f28a63`
 - Action: `open_runbook_pr`
 - Rationale: Deterministic fallback: no model response available.
+
+## SelfHeal remediation 2026-12-07T15:59:54Z
+
+- Incident: `446a11f7-282b-5606-802f-e27d81a59b48`
+- Decision: `56d52f23-d691-5d3a-950c-3be9f067958f`
+- Action: `open_runbook_pr`
+- Rationale: Deterministic fallback: no model response available.
