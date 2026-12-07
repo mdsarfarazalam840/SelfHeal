@@ -173,7 +173,7 @@ curl -s "$TB_HOST/v0/pipes/policy_audit.json?token=$TB_TOKEN" | head -c 400
 
 ## 4. GitHub secrets
 
-Add all seven under Settings > Secrets and variables > Actions:
+Add all nine under Settings > Secrets and variables > Actions:
 
 | Secret | Value |
 |---|---|
@@ -182,6 +182,8 @@ Add all seven under Settings > Secrets and variables > Actions:
 | `KAFKA_PASSWORD` | Kafka service password |
 | `KAFKA_CA_CERT_BASE64` | base64 CA certificate |
 | `KARAPACE_URL` | Karapace Schema Registry URL |
+| `KARAPACE_USERNAME` | Schema Registry user from the Aiven console |
+| `KARAPACE_PASSWORD` | Schema Registry password from the Aiven console |
 | `SUPABASE_URL` | `https://<project>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key |
 
