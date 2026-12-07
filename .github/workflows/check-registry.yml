@@ -1,0 +1,31 @@
+name: check-registry
+
+# Sanitized Karapace diagnostics. Prints scheme, host, port, path, and the status
+# of GET /subjects. It never prints the URL credentials or the full secret.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KARAPACE_URL: ${{ secrets.KARAPACE_URL }}
+  KARAPACE_USERNAME: ${{ secrets.KARAPACE_USERNAME }}
+  KARAPACE_PASSWORD: ${{ secrets.KARAPACE_PASSWORD }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Probe registry
+        run: python -m kafka.check_registry
