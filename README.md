@@ -308,8 +308,11 @@ ingested by Tinybird. It exists only to keep the free-tier broker awake.
 ## 10. Known limits
 
 - GitHub Actions schedules are best-effort; the 5-minute cadence is not a hard SLA.
-- Tinybird free plan allows 1,000 requests per day. The dashboard polls two endpoints
-  once per minute per open tab; keep one tab open.
+- Tinybird free plan allows 1,000 requests per day for the whole organization. One
+  dashboard cycle costs three requests, so the page is budgeted: idle refresh every
+  120 s, a `Watch live` mode at 5 s for at most 120 s (72 requests), and no polling
+  at all while the tab is hidden. Keep one tab open; a permanent 5 s cadence would
+  exhaust the day in about an hour.
 - Kafka consumer groups process at most 10 messages per run. A backlog drains at 10
   events per 5 minutes per stage. Raise `--max-messages` deliberately, not by default.
 - `remediate` only comments on issues and opens runbook pull requests. Destructive
