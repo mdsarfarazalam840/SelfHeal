@@ -1,0 +1,45 @@
+name: seed-runbooks
+
+# Embeds the markdown files under runbooks/ into Supabase once. Requires
+# supabase/setup.sql to have been applied: the target table and the
+# match_runbooks RPC must exist. Safe to re-run; upserts on the slug.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfheal-seed-runbooks
+  cancel-in-progress: false
+
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Cache Hugging Face model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2-v1
+
+      - name: Install dependencies
+        run: pip install -r agent/requirements.txt
+
+      - name: Seed runbooks
+        run: python agent/triage.py --seed-runbooks
