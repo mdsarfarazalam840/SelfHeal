@@ -26,7 +26,10 @@ def main() -> int:
     port = parts.port
     netloc = host if port is None else f"{host}:{port}"
     path = parts.path.rstrip("/")
-    probe = urllib.parse.urlunsplit((parts.scheme or "https", netloc, f"{path}/subjects", "", ""))
+
+    candidates: list[str] = [netloc]
+    if port != 17001:
+        candidates.append(f"{host}:17001")
 
     print(
         json.dumps(
@@ -43,35 +46,56 @@ def main() -> int:
         )
     )
 
-    request = urllib.request.Request(probe, method="GET")
-    if parts.username:
-        token = base64.b64encode(
-            f"{parts.username}:{parts.password or ''}".encode("utf-8")
-        ).decode("ascii")
-        request.add_header("Authorization", f"Basic {token}")
+    username = os.environ.get("KARAPACE_USERNAME", "").strip() or parts.username or ""
+    password = os.environ.get("KARAPACE_PASSWORD", "").strip() or parts.password or ""
+    auth_header = ""
+    if username:
+        token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+        auth_header = f"Basic {token}"
 
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            status = response.status
-            body = response.read(200)
-    except urllib.error.HTTPError as exc:
-        status = exc.code
-        body = exc.read(200)
-    except Exception as exc:  # noqa: BLE001 - diagnostics must report any failure
-        print(json.dumps({"level": "error", "msg": "registry_probe_failed", "error": str(exc)}))
-        return 1
-
-    print(
-        json.dumps(
-            {
-                "level": "info" if status == 200 else "error",
-                "msg": "registry_probe",
-                "status": status,
-                "body": body.decode("utf-8", "replace"),
-            }
+    statuses: list[int] = []
+    for candidate in candidates:
+        probe = urllib.parse.urlunsplit(
+            (parts.scheme or "https", candidate, f"{path}/subjects", "", "")
         )
-    )
-    return 0 if status == 200 else 1
+        request = urllib.request.Request(probe, method="GET")
+        if auth_header:
+            request.add_header("Authorization", auth_header)
+
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                status = response.status
+                body = response.read(200)
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            body = exc.read(200)
+        except Exception as exc:  # noqa: BLE001 - diagnostics must report any failure
+            print(
+                json.dumps(
+                    {
+                        "level": "error",
+                        "msg": "registry_probe_failed",
+                        "netloc": candidate,
+                        "error": str(exc),
+                    }
+                )
+            )
+            continue
+
+        statuses.append(status)
+        print(
+            json.dumps(
+                {
+                    "level": "info" if status == 200 else "error",
+                    "msg": "registry_probe",
+                    "netloc": candidate,
+                    "status": status,
+                    "body": body.decode("utf-8", "replace"),
+                }
+            )
+        )
+
+    return 0 if 200 in statuses else 1
 
 
 if __name__ == "__main__":
