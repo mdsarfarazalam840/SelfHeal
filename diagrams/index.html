@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="dark light">
   <title>SelfHeal diagrams</title>
-  <meta name="description" content="Interactive architecture and data-flow diagrams for the SelfHeal remediation platform.">
+  <meta name="description" content="Architecture and data-flow diagrams for the SelfHeal remediation platform: interactive viewers and editorial figures.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -16,7 +16,7 @@
       --rule: #232a34;
       --text: #e6edf3;
       --muted: #8b949e;
-      --accent: #3fb950;
+      --accent: #3ad6c2;
     }
     * { box-sizing: border-box; }
     html { background: var(--bg); }
@@ -47,28 +47,49 @@
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--muted);
-      margin: 40px 0 12px;
+      margin: 40px 0 4px;
     }
+    h2 + p { color: var(--muted); font-size: 13.5px; margin: 0 0 12px; max-width: 60ch; }
     ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
     li { border-bottom: 1px solid var(--rule); }
-    a.row {
+    .row {
       display: flex;
       gap: 16px;
       align-items: baseline;
-      padding: 18px 4px;
-      text-decoration: none;
-      color: inherit;
+      padding: 16px 4px;
     }
-    a.row:hover .name { color: var(--accent); }
-    a.row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .name { font-weight: 500; color: var(--text); }
-    .what { color: var(--muted); font-size: 14px; }
-    .arrow {
+    a.row { text-decoration: none; color: inherit; }
+    .name {
+      font-weight: 500;
+      color: var(--text);
+      border-bottom: 1px solid rgba(139,148,158,0.45);
+      padding-bottom: 1px;
+      text-decoration: none;
+    }
+    a.name:hover .name, a.name:hover, a.row:hover .name {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+    .tags {
       margin-left: auto;
+      display: flex;
+      gap: 8px;
       font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 12px;
+      font-size: 11px;
+      letter-spacing: 0.04em;
       color: var(--muted);
       white-space: nowrap;
+    }
+    .tags a {
+      color: var(--muted);
+      text-decoration: none;
+      border: 1px solid rgba(139,148,158,0.35);
+      border-radius: 4px;
+      padding: 2px 8px;
+    }
+    .tags a:hover, .tags a:focus-visible {
+      color: var(--accent);
+      border-color: var(--accent);
     }
     p.note { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
     code {
@@ -92,9 +113,9 @@
     <header>
       <h1>SelfHeal diagrams</h1>
       <p class="lede">
-        Two views of the same system: the components that run it, and the data that
-        moves through it. Every box and arrow is traced to a file in the repository,
-        and each viewer exposes that source when you focus a node.
+        Three ways to read the same system: interactive viewers with source passports,
+        editorial figures for reading and printing, and static SVGs for embedding.
+        Every box and arrow maps to a file in the repository.
       </p>
       <p class="meta">
         <span>event-sourced AIOps</span>
@@ -103,26 +124,45 @@
       </p>
     </header>
 
-    <h2>Interactive</h2>
+    <h2>Editorial figures</h2>
+    <p>Diagram Design, two skins. Light for reading and print, dark for the site.</p>
+    <ul>
+      <li>
+        <div class="row">
+          <a class="name" href="selfheal-loop.html">The remediation loop</a>
+          <span class="what">architecture · boundaries, one gate, one blocked path</span>
+          <span class="tags"><a href="selfheal-loop.html">light</a><a href="selfheal-loop-dark.html">dark</a></span>
+        </div>
+      </li>
+      <li>
+        <div class="row">
+          <a class="name" href="selfheal-events.html">One log, four events, three read models</a>
+          <span class="what">event model · commands, events, projections</span>
+          <span class="tags"><a href="selfheal-events.html">light</a><a href="selfheal-events-dark.html">dark</a></span>
+        </div>
+      </li>
+    </ul>
+
+    <h2>Interactive viewers</h2>
+    <p>Archify. Hover a box for its passport: the claim, the files behind it, and the exact lines.</p>
     <ul>
       <li>
         <a class="row" href="selfheal-architecture.html">
           <span class="name">Architecture</span>
-          <span class="what">14 components, 18 relationships, trust boundaries</span>
-          <span class="arrow">open</span>
+          <span class="what">14 components, 18 relationships, per-node evidence</span>
+          <span class="tags">open</span>
         </a>
       </li>
       <li>
         <a class="row" href="selfheal-dataflow.html">
           <span class="name">Data flow</span>
           <span class="what">five stages, one log, two projections</span>
-          <span class="arrow">open</span>
+          <span class="tags">open</span>
         </a>
       </li>
     </ul>
     <p class="note">
-      Hover a box for its passport: the claim, the files behind it, and the exact
-      lines. <code>Live</code> animates the traced path, <code>Still</code> freezes it,
+      <code>Live</code> animates the traced path, <code>Still</code> freezes it,
       and <code>Export</code> saves the current view as SVG.
     </p>
 
@@ -132,14 +172,14 @@
         <a class="row" href="../docs/diagrams/selfheal-architecture.svg">
           <span class="name">Architecture, SVG</span>
           <span class="what">what the README embeds</span>
-          <span class="arrow">svg</span>
+          <span class="tags">svg</span>
         </a>
       </li>
       <li>
         <a class="row" href="../docs/diagrams/selfheal-dataflow.svg">
           <span class="name">Data flow, SVG</span>
           <span class="what">what the README embeds</span>
-          <span class="arrow">svg</span>
+          <span class="tags">svg</span>
         </a>
       </li>
     </ul>
@@ -150,21 +190,21 @@
         <a class="row" href="../">
           <span class="name">Dashboard</span>
           <span class="what">MTTR, policy audit, per-stage counts</span>
-          <span class="arrow">open</span>
+          <span class="tags">open</span>
         </a>
       </li>
       <li>
         <a class="row" href="https://github.com/mdsarfarazalam840/SelfHeal">
           <span class="name">Repository</span>
           <span class="what">source, rules, workflows</span>
-          <span class="arrow">github</span>
+          <span class="tags">github</span>
         </a>
       </li>
     </ul>
 
     <footer>
-      Generated with Archify from source-checked JSON. The dashboard token is not
-      used on these pages; they are static files.
+      Generated from source-checked candidates. The dashboard token is not used on
+      these pages; they are static files.
     </footer>
   </div>
 </body>
