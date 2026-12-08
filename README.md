@@ -246,8 +246,10 @@ Add all nine under Settings → Secrets and variables → Actions:
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key |
 
 `GITHUB_TOKEN` is provided by Actions and authenticates the `gh` CLI. Model calls use
-`HF_TOKEN` through the Hugging Face router; `agent/llm.py` is the only code path.
-GitHub Models was retired on 2026-07-30, so it is not used anywhere.
+`OPENROUTER_API_KEY` through `agent/llm.py`, which is the only model entry point. The
+endpoint and model are `SELFHEAL_LLM_BASE_URL` and `SELFHEAL_LLM_MODEL`; the default is
+OpenRouter's free tier. GitHub Models was retired on 2026-07-30 and the Hugging Face
+router now bills for inference (HTTP 402 on a free account), so neither is the default.
 
 ### 5. Frontend (GitHub Pages)
 

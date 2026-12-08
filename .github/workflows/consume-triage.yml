@@ -27,8 +27,9 @@ env:
   SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   HF_TOKEN: ${{ secrets.HF_TOKEN }}
-  SELFHEAL_LLM_BASE_URL: https://router.huggingface.co/v1
-  SELFHEAL_LLM_MODEL: meta-llama/Llama-3.3-70B-Instruct
+  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+  SELFHEAL_LLM_BASE_URL: https://openrouter.ai/api/v1
+  SELFHEAL_LLM_MODEL: meta-llama/llama-3.3-70b-instruct:free
 
 jobs:
   triage:

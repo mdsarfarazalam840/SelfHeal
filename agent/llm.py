@@ -31,11 +31,16 @@ RETIRED_HOSTS = frozenset({
     "models.inference.ai.azure.com",
 })
 
-DEFAULT_BASE_URL = "https://router.huggingface.co/v1"
-DEFAULT_MODEL = "meta-llama/Llama-3.3-70B-Instruct"
+DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
 
 # First non-empty of these is used as the bearer token.
-TOKEN_ENV_ORDER = ("SELFHEAL_LLM_TOKEN", "HF_TOKEN", "HUGGINGFACE_TOKEN")
+TOKEN_ENV_ORDER = (
+    "SELFHEAL_LLM_TOKEN",
+    "OPENROUTER_API_KEY",
+    "HF_TOKEN",
+    "HUGGINGFACE_TOKEN",
+)
 
 
 def resolve_provider(base_url: str | None = None) -> tuple[str, str]:
@@ -55,7 +60,7 @@ def resolve_provider(base_url: str | None = None) -> tuple[str, str]:
             break
     if not token:
         raise RuntimeError(
-            "no model token: set HF_TOKEN (or SELFHEAL_LLM_TOKEN) to a Hugging Face token"
+            "no model token: set OPENROUTER_API_KEY (or SELFHEAL_LLM_TOKEN)"
         )
     return resolved, token
 
@@ -104,13 +109,22 @@ def complete_json(
     """Run one chat completion and return the parsed JSON object."""
     resolved_url, token = resolve_provider(base_url)
     client = OpenAI(base_url=resolved_url, api_key=token, timeout=90)
-    response = client.chat.completions.create(
-        model=model or resolve_model(),
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
+    try:
+        response = client.chat.completions.create(
+            model=model or resolve_model(),
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+    except Exception as exc:
+        text = str(exc)
+        if "402" in text or "credits" in text.lower():
+            raise RuntimeError(
+                f"{resolved_url} requires payment (402); use a free provider such as "
+                "OpenRouter's :free models or a locally hosted model"
+            ) from exc
+        raise
     return extract_json(_completion_text(response, resolved_url))
