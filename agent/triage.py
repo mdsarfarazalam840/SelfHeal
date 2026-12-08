@@ -215,12 +215,17 @@ def build_graph():
 _GRAPH = None
 
 
-def triage_incident(incident: dict[str, Any]) -> dict[str, Any]:
+def triage_incident(incident: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Run the graph and return (plan, notes).
+
+    Notes are returned rather than dropped so a deterministic fallback is visible in
+    the log instead of looking like a model-written plan.
+    """
     global _GRAPH
     if _GRAPH is None:
         _GRAPH = build_graph()
     result = _GRAPH.invoke({"incident": incident, "notes": []})
-    return result["plan"]
+    return result["plan"], list(result.get("notes") or [])
 
 
 # ---------------------------------------------------------------------------
@@ -230,7 +235,7 @@ def triage_incident(incident: dict[str, Any]) -> dict[str, Any]:
 
 def handle(incident: dict[str, Any]) -> None:
     """Called by kafka.consumer. Must not return until Supabase write succeeds."""
-    plan = triage_incident(incident)
+    plan, notes = triage_incident(incident)
 
     supabase_rpc(
         "write_incident_read_model",
