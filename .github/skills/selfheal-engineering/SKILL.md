@@ -154,9 +154,11 @@ parse error as an allow.
   `Content-Type: text/plain`, body `OK`, and the OpenAI SDK returns that string
   instead of raising, so a `try`/status check reports success with no inference.
 - Models: `agent/llm.py` is the only entry point. `SELFHEAL_LLM_BASE_URL` selects the
-  endpoint and `SELFHEAL_LLM_MODEL` the model; the default is OpenRouter's free tier
-  (`https://openrouter.ai/api/v1`, `meta-llama/llama-3.3-70b-instruct:free`) with
-  `OPENROUTER_API_KEY`. The Hugging Face router still works if the account has
+  endpoint and `SELFHEAL_LLM_MODEL` the model. The default is OpenRouter's free tier
+  (`https://openrouter.ai/api/v1`, `nvidia/nemotron-3-ultra-550b-a55b:free`) with
+  `OPENROUTER_API_KEY`. Free slugs are retired and repriced without notice, so
+  `complete_json` walks a `FALLBACK_MODELS` list and logs `model_fallback_used` rather
+  than failing the run. The Hugging Face router still works if the account has
   credits, but it answers 402 for a free account, so it is not the default.
 - Never trust a 200 from a model endpoint. `agent/llm.py` refuses a non-
   `ChatCompletion` response, an empty completion, and a retired host by name.

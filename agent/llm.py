@@ -25,6 +25,10 @@ from typing import Any
 
 from openai import OpenAI
 
+
+def log(level: str, msg: str, **kw: Any) -> None:
+    print(json.dumps({"level": level, "msg": msg, **kw}, sort_keys=True), flush=True)
+
 # Hosts that no longer serve inference. A 200 from these is not a completion.
 RETIRED_HOSTS = frozenset({
     "models.github.ai",
@@ -32,7 +36,16 @@ RETIRED_HOSTS = frozenset({
 })
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
+DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+
+# Free model slugs are retired and repriced without notice, so a single hard-coded
+# name is a scheduled outage. These are tried in order when the first choice 404s or
+# errors. Verified against https://openrouter.ai/api/v1/models.
+FALLBACK_MODELS = (
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+)
 
 # First non-empty of these is used as the bearer token.
 TOKEN_ENV_ORDER = (
@@ -109,22 +122,39 @@ def complete_json(
     """Run one chat completion and return the parsed JSON object."""
     resolved_url, token = resolve_provider(base_url)
     client = OpenAI(base_url=resolved_url, api_key=token, timeout=90)
-    try:
-        response = client.chat.completions.create(
-            model=model or resolve_model(),
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-    except Exception as exc:
-        text = str(exc)
-        if "402" in text or "credits" in text.lower():
-            raise RuntimeError(
-                f"{resolved_url} requires payment (402); use a free provider such as "
-                "OpenRouter's :free models or a locally hosted model"
-            ) from exc
-        raise
-    return extract_json(_completion_text(response, resolved_url))
+
+    candidates: list[str] = []
+    for name in (model or resolve_model(), *FALLBACK_MODELS):
+        if name and name not in candidates:
+            candidates.append(name)
+
+    last_error: Exception | None = None
+    for name in candidates:
+        try:
+            response = client.chat.completions.create(
+                model=name,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            parsed = extract_json(_completion_text(response, resolved_url))
+            if name != candidates[0]:
+                log("warn", "model_fallback_used", model=name,
+                    skipped=candidates[0], reason=str(last_error)[:200])
+            return parsed
+        except Exception as exc:
+            last_error = exc
+            text = str(exc)
+            if "402" in text or "credits" in text.lower():
+                raise RuntimeError(
+                    f"{resolved_url} requires payment (402); use a free provider such "
+                    "as OpenRouter's :free models or a locally hosted model"
+                ) from exc
+            log("warn", "model_attempt_failed", model=name, error=text[:200])
+
+    raise RuntimeError(
+        f"every candidate model failed on {resolved_url}: {last_error}"
+    )
