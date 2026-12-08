@@ -260,6 +260,8 @@ def handle(incident: dict[str, Any]) -> None:
                 "plan_id": plan["plan_id"],
                 "action": plan["action"],
                 "target": plan["target"],
+                "rationale": plan.get("rationale", ""),
+                "notes": notes,
                 "offset": delivered.get("offset"),
             },
             sort_keys=True,
