@@ -67,6 +67,12 @@ Consumers must:
 Never use `while true`. Every consuming workflow polls a bounded number of messages
 (10), processes them, commits, and exits.
 
+The loop is kept alive outside the Python process: each stage's workflow re-arms the
+next one with `repository_dispatch`, and `consume-remediate` re-arms`consume-triage`.
+That re-arm is gated on the `SELFHEAL_LOOP` repository variable so the whole chain can
+be stopped without editing a workflow. The consumer stays bounded either way; the loop
+lives in the workflow step, never in the handler.
+
 ### Rule 3: SASL/SSL with CA certificate from base64
 
 Every producer and consumer must:
@@ -162,6 +168,9 @@ parse error as an allow.
 - [ ] `"action": "delete"` is denied even with approval.
 - [ ] Every Kafka client step is preceded by `/tmp/ca.pem` creation.
 - [ ] `keep-alive.yml` exists with `cron: "0 */12 * * *"`.
+- [ ] `consume-remediate.yml` ends with a re-arm step that dispatches
+      `selfheal-triage`, and that step is gated on `vars.SELFHEAL_LOOP != 'off'`.
+      The re-arm step is the last step, so a failed stage never reaches it.
 - [ ] `tb build` succeeds for the connection, four data sources, and two endpoints.
 - [ ] `tb --cloud deploy` promotes the branch, and the deploy creates the
       `selfheal_dashboard_read` token.

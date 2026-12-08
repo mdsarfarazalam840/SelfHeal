@@ -255,3 +255,16 @@ jobs:
             --handler /tmp/handler_remediate.py:handle \
             --max-messages 10 \
             --poll-timeout 10
+
+      # The chain would otherwise end here and wait for a schedule GitHub does not
+      # honour. Re-arming triage makes the loop self-sustaining. This step is last,
+      # so a failed stage exits before reaching it and parks the loop instead of
+      # spinning. SELFHEAL_LOOP=off turns the loop off without editing a workflow.
+      - name: Re-arm triage (keeps the loop alive)
+        if: vars.SELFHEAL_LOOP != 'off'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/dispatches" \
+            -f event_type=selfheal-triage \
+            -f "client_payload[source]=consume-remediate"

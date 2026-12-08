@@ -286,9 +286,16 @@ The stage does the following, in order:
 5. dispatches `consume-triage`.
 
 Each consumer polls at most 10 messages, writes Supabase, commits and exits.
-`consume-triage` and `consume-policy` then dispatch the next stage; `consume-remediate`
-is the end of the chain. Schedules run every 5 minutes even when no dispatch arrives,
-so a lost dispatch delays a stage but never drops an event.
+`consume-triage` and `consume-policy` dispatch the next stage, and
+`consume-remediate` re-arms `consume-triage`, so the chain is a closed loop that keeps
+polling until you stop it. The re-arm step is skipped when the repository variable
+`SELFHEAL_LOOP` is `off`; that is the kill switch. A stage that fails exits before its
+re-arm step, so a broken stage parks the loop instead of spinning on it.
+
+The `*/5` schedules are a backstop only. GitHub treats schedules as best-effort and on
+this repository they have fired hours apart, not every 5 minutes, so nothing depends on
+them. They exist to restart a parked loop, and one manual `workflow_dispatch` does the
+same thing immediately.
 
 | Workflow | Trigger | Polls | Produces |
 |---|---|---|---|
@@ -296,7 +303,7 @@ so a lost dispatch delays a stage but never drops an event.
 | `create-topics.yml` | manual | – | five topics |
 | `consume-triage.yml` | every 5 min, dispatch | `incidents` (10) | `plans` |
 | `consume-policy.yml` | every 5 min, dispatch | `plans` (10) | `decisions` |
-| `consume-remediate.yml` | every 5 min, dispatch | `decisions` (10) | `remediations` |
+| `consume-remediate.yml` | every 5 min, dispatch | `decisions` (10) | `remediations`, re-arms triage |
 | `keep-alive.yml` | every 12 h | – | `heartbeat` |
 | `seed-runbooks.yml` | manual | – | runbook embeddings |
 | `check-registry.yml` | manual | – | sanitized registry diagnostics |
@@ -387,9 +394,13 @@ kafka-consumer-groups.sh --bootstrap-server "$KAFKA_BOOTSTRAP_SERVERS" \
 
 ## Known limits
 
-- GitHub Actions schedules are best-effort; the 5-minute cadence is not an SLA.
-  A backlog drains at 10 events per 5 minutes per stage. Raise `--max-messages`
-  deliberately, not by default.
+- The loop is kept alive by its own dispatch chain, not by the schedule. A cycle
+  takes as long as the three stages take, roughly 3-5 minutes, and a backlog drains
+  at 10 events per stage per cycle. Raise `--max-messages` deliberately, not by
+  default.
+- GitHub Actions schedules are best-effort; here they are effectively unusable, so
+  the schedule is never the mechanism that keeps the loop alive. Set the repository
+  variable `SELFHEAL_LOOP=off` to stop the loop; dispatch a stage manually to resume.
 - The Tinybird free plan allows 1,000 requests per day for the whole
   organization. One dashboard cycle costs three requests, so the page is
   budgeted: idle refresh every 120 s, a `Watch live` mode at 5 s for at most
