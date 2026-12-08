@@ -115,6 +115,7 @@ Never relax 1-6 to make a test pass. Fix the event ID derivation instead.
 | `consume-policy.yml` | every 5 min, dispatch | `plans` (10) | `decisions` |
 | `consume-remediate.yml` | every 5 min, dispatch | `decisions` (10) | `remediations` |
 | `keep-alive.yml` | every 12 h | - | `heartbeat` |
+| `review-backlog.yml` | hourly, dispatch | open issues + PRs | `selfheal-review` comments |
 
 Workflows chain with `gh api repos/${GITHUB_REPOSITORY}/dispatches`.
 
@@ -122,6 +123,8 @@ Workflows chain with `gh api repos/${GITHUB_REPOSITORY}/dispatches`.
 
 - Do not run Tinybird ingestion in GitHub Actions. The Kafka connector runs in Tinybird.
 - Do not add a second model provider. GitHub Models only.
+- Do not let a model merge, close, delete, or push. Backlog review may only post a
+  marker-delimited comment; every other proposed action is logged and refused.
 - Do not add destructive remediation actions.
 - Do not commit secrets, tokens, or a real `/tmp/ca.pem`.
 - Do not add shadows, gradients, emoji, or icons to the dashboard. See `DESIGN.md`.

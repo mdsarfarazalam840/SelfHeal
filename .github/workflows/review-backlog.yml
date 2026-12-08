@@ -1,0 +1,57 @@
+name: review-backlog
+
+# Reads the open issues and pull requests and asks an open-weight model, served by
+# GitHub Models, for a verdict on each one. The model may only post a single
+# marker-delimited comment per item; merging, closing and pushing are not
+# implemented anywhere in agent/backlog_review.py, so a hostile model response
+# cannot reach them.
+#
+# This workflow does not touch Kafka, Supabase, Tinybird or the OPA loop. It never
+# consumes and never produces an Avro event.
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print verdicts without commenting"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  models: read
+
+concurrency:
+  group: selfheal-review-backlog
+  cancel-in-progress: false
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SELFHEAL_REVIEW_MODEL: meta/Llama-4-Maverick-17B-128E-Instruct-FP8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install "openai>=1.52.0,<2.0.0"
+
+      - name: Review open issues and pull requests
+        run: |
+          python -m agent.backlog_review \
+            --max-items 20 \
+            ${{ inputs.dry_run && '--dry-run' || '' }}

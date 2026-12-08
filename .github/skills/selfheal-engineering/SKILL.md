@@ -26,6 +26,8 @@ Load this skill when you do any of the following:
 - Write SQL in `supabase/setup.sql`, or add a PostgREST/RPC call in Python.
 - Add or change a Tinybird connection, data source, or pipe.
 - Change `policy/remediation.rego` or the code that evaluates it.
+- Change `agent/backlog_review.py` or `review-backlog.yml`, or the allowlist of
+  actions a model may take on an issue or pull request.
 - Add or change a workflow in `.github/workflows/`.
 - Touch `agent/triage.py`, its prompt contract, or the plan it produces.
 - Review a change that claims to be idempotent, exactly-once, or retry-safe.
@@ -149,7 +151,9 @@ parse error as an allow.
 - Supabase access: `requests.post(f"{SUPABASE_URL}/rest/v1/rpc/{fn}")` with
   `apikey` and `Authorization: Bearer` set to `SUPABASE_SERVICE_ROLE_KEY`.
 - GitHub Models: `OpenAI(base_url="https://models.github.ai/inference")` with
-  `GITHUB_TOKEN`. No other model provider.
+  `GITHUB_TOKEN`. No other model provider. Open-weight models that also live on the
+  Hugging Face hub are reached through this same endpoint; that is not a second
+  provider.
 - Embeddings: `sentence-transformers/all-MiniLM-L6-v2`, CPU, 384 dimensions.
 - Remediation actions: comment on an issue, or open a pull request that appends to a
   runbook. No pod restarts, no cluster scaling, no cloud APIs.
