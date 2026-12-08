@@ -150,10 +150,14 @@ parse error as an allow.
   constant in `kafka/producer.py`.
 - Supabase access: `requests.post(f"{SUPABASE_URL}/rest/v1/rpc/{fn}")` with
   `apikey` and `Authorization: Bearer` set to `SUPABASE_SERVICE_ROLE_KEY`.
-- GitHub Models: `OpenAI(base_url="https://models.github.ai/inference")` with
-  `GITHUB_TOKEN`. No other model provider. Open-weight models that also live on the
-  Hugging Face hub are reached through this same endpoint; that is not a second
-  provider.
+- GitHub Models: retired 2026-07-30. Never use it. Its host answers `200`,
+  `Content-Type: text/plain`, body `OK`, and the OpenAI SDK returns that string
+  instead of raising, so a `try`/status check reports success with no inference.
+- Models: `agent/llm.py` is the only entry point. It targets the Hugging Face router
+  at `https://router.huggingface.co/v1` with `HF_TOKEN` and an open-weight model
+  (`meta-llama/Llama-3.3-70B-Instruct` by default). No other provider.
+- Never trust a 200 from a model endpoint. `agent/llm.py` refuses a non-
+  `ChatCompletion` response, an empty completion, and a retired host by name.
 - Embeddings: `sentence-transformers/all-MiniLM-L6-v2`, CPU, 384 dimensions.
 - Remediation actions: comment on an issue, or open a pull request that appends to a
   runbook. No pod restarts, no cluster scaling, no cloud APIs.

@@ -1,10 +1,13 @@
 name: review-backlog
 
-# Reads the open issues and pull requests and asks an open-weight model, served by
-# GitHub Models, for a verdict on each one. The model may only post a single
-# marker-delimited comment per item; merging, closing and pushing are not
-# implemented anywhere in agent/backlog_review.py, so a hostile model response
-# cannot reach them.
+# Reads the open issues and pull requests and asks an open-weight Hugging Face
+# model, through the Hugging Face router, for a verdict on each one. The model may
+# only post a single marker-delimited comment per item; merging, closing and pushing
+# are not implemented anywhere in agent/backlog_review.py, so a hostile model
+# response cannot reach them.
+#
+# GitHub Models was retired on 2026-07-30 and is not used here: its host answers 200
+# with a text/plain 'OK' stub, which agent/llm.py refuses.
 #
 # This workflow does not touch Kafka, Supabase, Tinybird or the OPA loop. It never
 # consumes and never produces an Avro event.
@@ -23,7 +26,6 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
-  models: read
 
 concurrency:
   group: selfheal-review-backlog
@@ -36,7 +38,9 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      SELFHEAL_REVIEW_MODEL: meta/Llama-4-Maverick-17B-128E-Instruct-FP8
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      SELFHEAL_LLM_BASE_URL: https://router.huggingface.co/v1
+      SELFHEAL_REVIEW_MODEL: meta-llama/Llama-3.3-70B-Instruct
     steps:
       - name: Checkout
         uses: actions/checkout@v4

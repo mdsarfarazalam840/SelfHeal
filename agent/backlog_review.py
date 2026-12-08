@@ -1,17 +1,17 @@
 """Review open issues and pull requests with an open-weight model.
 
-Reads the open backlog with `gh`, asks a Hugging Face-origin open-weight model
-served by GitHub Models for a structured verdict, and executes only the actions
-on a hard allowlist. The allowlist is deliberately tiny: post one marker-delimited
-comment. Anything else a model proposes is logged and refused.
+Reads the open backlog with `gh`, asks an open-weight Hugging Face model for a
+structured verdict, and executes only the actions on a hard allowlist. The allowlist
+is deliberately tiny: post one marker-delimited comment. Anything else a model
+proposes is logged and refused.
 
-The model is a reviewer, not an actor. It cannot merge, close, label destructively
-or push. Those operations are not implemented here at all, so a hostile model
-response cannot reach them.
+The model is a reviewer, not an actor. It cannot merge, close, label destructively or
+push. Those operations are not implemented here at all, so a hostile model response
+cannot reach them.
 
-Bounded by construction: one model call, at most `--max-items` backlog entries,
-one comment per item per verdict digest. Idempotent: the marker contains a digest
-of the verdict, so re-running with an unchanged verdict writes nothing.
+Bounded by construction: one model call, at most `--max-items` backlog entries, one
+comment per item per verdict digest. Idempotent: the marker contains a digest of the
+verdict, so re-running with an unchanged verdict writes nothing.
 """
 
 from __future__ import annotations
@@ -24,13 +24,7 @@ import subprocess
 import sys
 from typing import Any
 
-from openai import OpenAI
-
-GITHUB_MODELS_BASE_URL = "https://models.github.ai/inference"
-
-# Open-weight model that also ships on the Hugging Face hub, reached through the
-# sanctioned GitHub Models endpoint. Override with SELFHEAL_REVIEW_MODEL.
-DEFAULT_REVIEW_MODEL = "meta/Llama-4-Maverick-17B-128E-Instruct-FP8"
+from agent.llm import DEFAULT_MODEL, complete_json, resolve_model
 
 # The only actions a model may cause. Everything else is refused.
 ALLOWED_ACTIONS = frozenset({"comment", "none"})
@@ -80,13 +74,12 @@ def list_backlog(kind: str, limit: int) -> list[dict[str, Any]]:
 
 
 def summarise_item(item: dict[str, Any]) -> dict[str, Any]:
-    body = (item.get("body") or "").strip()
     summary = {
         "kind": item["kind"],
         "number": item["number"],
         "title": item.get("title", ""),
         "author": item.get("author", ""),
-        "body": body[:2000],
+        "body": (item.get("body") or "").strip()[:2000],
     }
     if item["kind"] == "pr":
         summary["head"] = item.get("headRefName", "")
@@ -117,57 +110,21 @@ SYSTEM_PROMPT = (
 )
 
 
-def _extract_json(text: str) -> dict[str, Any]:
-    text = (text or "").strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[-1]
-        if text.rstrip().endswith("```"):
-            text = text.rstrip()[:-3]
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        raise ValueError("model response did not contain a JSON object")
-    return json.loads(text[start:end + 1])
-
-
-def ask_model(items: list[dict[str, Any]], model: str) -> list[dict[str, Any]]:
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if not token:
-        raise RuntimeError("GITHUB_TOKEN is not set; cannot reach GitHub Models")
-
-    client = OpenAI(base_url=GITHUB_MODELS_BASE_URL, api_key=token, timeout=90)
-    response = client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": "Open backlog:\n" + json.dumps(items, indent=2, sort_keys=True),
-            },
-        ],
-        temperature=0.1,
-        max_tokens=1800,
-    )
-    return _extract_json(response.choices[0].message.content or "{}").get("verdicts") or []
-
-
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def already_commented(kind: str, number: int, marker: str) -> bool:
-    if kind == "issue":
-        raw = gh(["issue", "view", str(number), "--json", "comments", "--jq",
-                  ".comments[].body"])
-    else:
-        raw = gh(["pr", "view", str(number), "--json", "comments", "--jq",
-                  ".comments[].body"])
+    command = "issue" if kind == "issue" else "pr"
+    raw = gh([command, "view", str(number), "--json", "comments", "--jq",
+              ".comments[].body"])
     return marker in raw
 
 
 def post_comment(kind: str, number: int, body: str) -> None:
-    cmd = "issue" if kind == "issue" else "pr"
+    command = "issue" if kind == "issue" else "pr"
     completed = subprocess.run(
-        ["gh", cmd, "comment", str(number), "--body-file", "-"],
+        ["gh", command, "comment", str(number), "--body-file", "-"],
         input=body, capture_output=True, text=True, encoding="utf-8",
     )
     if completed.returncode != 0:
@@ -187,8 +144,7 @@ def ensure_label() -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Review the open backlog.")
     parser.add_argument("--max-items", type=int, default=20)
-    parser.add_argument("--model", default=os.environ.get(
-        "SELFHEAL_REVIEW_MODEL", DEFAULT_REVIEW_MODEL))
+    parser.add_argument("--model", default=None)
     parser.add_argument("--dry-run", action="store_true",
                         help="print the verdicts, write nothing")
     parser.add_argument("--kinds", default="issue,pr")
@@ -198,7 +154,9 @@ def main(argv: list[str] | None = None) -> int:
         log("info", "review_skipped", reason="SELFHEAL_REVIEW=off")
         return 0
 
+    model = args.model or resolve_model(DEFAULT_MODEL)
     kinds = [k.strip() for k in args.kinds.split(",") if k.strip()]
+
     backlog: list[dict[str, Any]] = []
     for kind in kinds:
         backlog.extend(list_backlog(kind, args.max_items))
@@ -208,17 +166,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     summaries = [summarise_item(item) for item in backlog[: args.max_items]]
-    log("info", "backlog_collected", count=len(summaries), model=args.model,
-        kinds=kinds)
+    log("info", "backlog_collected", count=len(summaries), model=model, kinds=kinds)
 
     try:
-        verdicts = ask_model(summaries, args.model)
+        payload = complete_json(
+            SYSTEM_PROMPT,
+            "Open backlog:\n" + json.dumps(summaries, indent=2, sort_keys=True),
+            model=model,
+            max_tokens=1800,
+        )
     except Exception as exc:
-        log("error", "model_call_failed", model=args.model,
+        log("error", "model_call_failed", model=model,
             error=f"{type(exc).__name__}: {exc}")
         return 1
 
-    by_key = {(s["kind"], s["number"]): s for s in summaries}
+    verdicts = payload.get("verdicts") or []
+    known = {(s["kind"], s["number"]) for s in summaries}
     acted = refused = 0
 
     for verdict in verdicts:
@@ -227,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         action = str(verdict.get("action", "")).strip().lower()
         body = str(verdict.get("body") or "").strip()
 
-        if (kind, number) not in by_key:
+        if (kind, number) not in known:
             log("warn", "verdict_unknown_item", kind=kind, number=number)
             continue
 

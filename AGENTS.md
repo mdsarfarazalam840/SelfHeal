@@ -35,7 +35,8 @@ KARAPACE_USERNAME
 KARAPACE_PASSWORD
 SUPABASE_URL
 SUPABASE_SERVICE_ROLE_KEY
-GITHUB_TOKEN          # GitHub Models + gh CLI
+GITHUB_TOKEN          # gh CLI
+HF_TOKEN              # Hugging Face router (open-weight models)
 ```
 
 Local runs may use `KAFKA_CA_CERT_FILE` instead of the base64 secret. Both producer
@@ -122,7 +123,10 @@ Workflows chain with `gh api repos/${GITHUB_REPOSITORY}/dispatches`.
 ## Do not
 
 - Do not run Tinybird ingestion in GitHub Actions. The Kafka connector runs in Tinybird.
-- Do not add a second model provider. GitHub Models only.
+- Do not call GitHub Models. It was retired on 2026-07-30 and its host answers
+  `200 text/plain OK`, which looks like success and is not. Every model call goes
+  through `agent/llm.py`, which refuses that stub.
+- Do not add a second model provider. The Hugging Face router is the only one.
 - Do not let a model merge, close, delete, or push. Backlog review may only post a
   marker-delimited comment; every other proposed action is logged and refused.
 - Do not add destructive remediation actions.

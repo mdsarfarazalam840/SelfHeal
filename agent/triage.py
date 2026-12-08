@@ -1,6 +1,6 @@
 """LangGraph triage agent.
 
-incident -> retrieve runbook context -> draft plan (GitHub Models) -> validate plan
+incident -> retrieve runbook context -> draft plan (open-weight model) -> validate plan
 -> write incident_read_model (idempotent RPC) -> produce Plan event.
 
 The Kafka consumer calls :func:`handle`. Run ``python agent/triage.py --seed-runbooks``
@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,7 +19,6 @@ from typing import Any, TypedDict
 
 import requests
 from langgraph.graph import END, StateGraph
-from openai import OpenAI
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -28,9 +26,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from kafka.producer import now_ms, produce_event, stable_id
 from agent.supabase_client import auth_headers, key_shape
+from agent.llm import complete_json, resolve_model
 
-GITHUB_MODELS_BASE_URL = "https://models.github.ai/inference"
-GITHUB_MODELS_MODEL = os.environ.get("GITHUB_MODELS_MODEL", "openai/gpt-4o-mini")
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 EMBEDDING_DIM = 384
 AGENT_VERSION = "triage-1.0.0"
@@ -131,27 +128,10 @@ def _fallback_plan(incident: dict[str, Any], context: list[dict[str, Any]]) -> d
     }
 
 
-def _extract_json(text: str) -> dict[str, Any]:
-    text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        raise ValueError("model response did not contain a JSON object")
-    return json.loads(text[start : end + 1])
-
-
 def draft_plan(state: TriageState) -> TriageState:
     incident = state["incident"]
     context = state.get("context", [])
     notes = list(state.get("notes", []))
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-
-    if not token:
-        notes.append("github_models_skipped: GITHUB_TOKEN missing")
-        return {"plan": _fallback_plan(incident, context), "notes": notes}
 
     context_block = "\n\n".join(
         f"[runbook:{item.get('slug')}] {item.get('title')}\n{item.get('content', '')[:1200]}"
@@ -173,22 +153,11 @@ def draft_plan(state: TriageState) -> TriageState:
     )
 
     try:
-        client = OpenAI(base_url=GITHUB_MODELS_BASE_URL, api_key=token, timeout=60)
-        response = client.chat.completions.create(
-            model=GITHUB_MODELS_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.1,
-            max_tokens=700,
-            response_format={"type": "json_object"},
-        )
-        draft = _extract_json(response.choices[0].message.content or "{}")
-        notes.append("github_models_ok")
+        draft = complete_json(system_prompt, user_prompt, max_tokens=700)
+        notes.append(f"llm_ok: {resolve_model()}")
         return {"plan": draft, "notes": notes}
     except Exception as exc:
-        notes.append(f"github_models_failed: {type(exc).__name__}")
+        notes.append(f"llm_failed: {type(exc).__name__}: {exc}")
         return {"plan": _fallback_plan(incident, context), "notes": notes}
 
 

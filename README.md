@@ -32,7 +32,7 @@ Neither projection is ever written back into the log.
 | `produce-incident.yml` | GitHub Actions | Derives `incident_id` and `event_id` (UUIDv5), registers schemas, produces one Avro incident |
 | Aiven Kafka | managed, free plan | Append-only log: `incidents`, `plans`, `decisions`, `remediations`, plus a `heartbeat` keep-alive topic |
 | Karapace | managed | Avro Schema Registry for the four `*-value` subjects; the only serializer path |
-| `consume-triage.yml` + `agent/triage.py` | GitHub Actions | LangGraph: recall runbooks, draft a plan with GitHub Models, clamp it to the allowlist, write the incident read model, produce a plan |
+| `consume-triage.yml` + `agent/triage.py` | GitHub Actions | LangGraph: recall runbooks, draft a plan with an open-weight model, clamp it to the allowlist, write the incident read model, produce a plan |
 | `consume-policy.yml` + `policy/remediation.rego` | GitHub Actions + OPA | Default-deny evaluation with a machine-readable reason, written before the offset commits |
 | `consume-remediate.yml` | GitHub Actions | Executes allowed allowlisted actions only: one issue comment or one runbook pull request |
 | Supabase Postgres | managed, free plan | Three read models plus `runbooks` with `vector(384)` embeddings, written through RPC functions only |
@@ -245,8 +245,9 @@ Add all nine under Settings → Secrets and variables → Actions:
 | `SUPABASE_URL` | `https://<project>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key |
 
-`GITHUB_TOKEN` is provided by Actions. The triage workflow sets `models: read` so
-GitHub Models accepts the token; no other model provider is used or permitted.
+`GITHUB_TOKEN` is provided by Actions and authenticates the `gh` CLI. Model calls use
+`HF_TOKEN` through the Hugging Face router; `agent/llm.py` is the only code path.
+GitHub Models was retired on 2026-07-30, so it is not used anywhere.
 
 ### 5. Frontend (GitHub Pages)
 
