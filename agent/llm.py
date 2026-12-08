@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any
 
 from openai import OpenAI
@@ -38,14 +39,22 @@ RETIRED_HOSTS = frozenset({
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 
-# Free model slugs are retired and repriced without notice, so a single hard-coded
-# name is a scheduled outage. These are tried in order when the first choice 404s or
-# errors. Verified against https://openrouter.ai/api/v1/models.
+# Free model slugs are retired and repriced without notice, and free tiers are
+# rate-limited per minute, so one hard-coded name is a scheduled outage. These are
+# tried in order when the preferred model 404s, 429s or returns nothing. Text models
+# only: a vision model returns an empty completion for a text prompt.
 FALLBACK_MODELS = (
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
-    "nvidia/nemotron-3.5-super-vl:free",
+    "recursive/flint-v1.1:free",
+    "particle-ai/particle-1:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
 )
+
+# Extra passes over the candidate list. A 429 is usually a per-minute window, so a
+# short wait is often enough and is cheaper than failing the whole stage.
+MAX_PASSES = 2
+RETRY_DELAY_SECONDS = 8.0
 
 # First non-empty of these is used as the bearer token.
 TOKEN_ENV_ORDER = (
@@ -129,32 +138,38 @@ def complete_json(
             candidates.append(name)
 
     last_error: Exception | None = None
-    for name in candidates:
-        try:
-            response = client.chat.completions.create(
-                model=name,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
-            parsed = extract_json(_completion_text(response, resolved_url))
-            if name != candidates[0]:
-                log("warn", "model_fallback_used", model=name,
-                    skipped=candidates[0], reason=str(last_error)[:200])
-            return parsed
-        except Exception as exc:
-            last_error = exc
-            text = str(exc)
-            if "402" in text or "credits" in text.lower():
-                raise RuntimeError(
-                    f"{resolved_url} requires payment (402); use a free provider such "
-                    "as OpenRouter's :free models or a locally hosted model"
-                ) from exc
-            log("warn", "model_attempt_failed", model=name, error=text[:200])
+    for attempt in range(MAX_PASSES):
+        if attempt:
+            time.sleep(RETRY_DELAY_SECONDS)
+        for name in candidates:
+            try:
+                response = client.chat.completions.create(
+                    model=name,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+                parsed = extract_json(_completion_text(response, resolved_url))
+                if name != candidates[0]:
+                    log("warn", "model_fallback_used", model=name,
+                        skipped=candidates[0], attempt=attempt + 1,
+                        reason=str(last_error)[:200])
+                return parsed
+            except Exception as exc:
+                last_error = exc
+                text = str(exc)
+                if "402" in text or "credits" in text.lower():
+                    raise RuntimeError(
+                        f"{resolved_url} requires payment (402); use a free provider "
+                        "such as OpenRouter's :free models or a locally hosted model"
+                    ) from exc
+                log("warn", "model_attempt_failed", model=name, attempt=attempt + 1,
+                    error=text[:200])
 
     raise RuntimeError(
-        f"every candidate model failed on {resolved_url}: {last_error}"
+        f"every candidate model failed on {resolved_url} after {MAX_PASSES} passes: "
+        f"{last_error}"
     )
