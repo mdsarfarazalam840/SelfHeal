@@ -212,6 +212,26 @@ user token with `tb auth login` (it prompts for a User Token, see
 <https://www.tinybird.co/docs/concepts/auth-tokens.html>) and copy it into
 `TINYBIRD_USER_TOKEN`.
 
+The two tokens must also reach the CLI through the project config file, not the
+environment. Measured against the installed CLI with the same two tokens:
+
+| How the tokens are supplied | Result |
+|---|---|
+| `TB_TOKEN` + `TB_USER_TOKEN` env vars | `Forbidden: invalid user authentication` |
+| `tb auth login <user token>` | `No auth token provided` |
+| `.tinyb` in the working directory | passes auth, reaches the release check |
+
+The workflow therefore writes `tinybird/.tinyb` from both secrets, runs the deploy
+steps there, and deletes the file afterwards. It never leaves the runner, and
+`.tinyb` is gitignored.
+
+One gate remains and it is an account permission, not a workflow bug. A workspace
+that has never made a release cannot deploy at all (`No release on Workspace
+'None'`), and creating the first one requires a token created with **Workspace
+admin** scope: `tb init --git` answers `No access to git. Use a Workspace admin
+token.` Tokens with narrower scopes can read the API but cannot create the
+release baseline.
+
 The workflow fails loudly and names the missing secret rather than reporting a
 green run that deployed nothing.
 Locally the same thing is one command, provided you are logged in as an admin:
