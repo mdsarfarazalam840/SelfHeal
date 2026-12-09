@@ -184,7 +184,14 @@ rule already in section 6. Never a filled chip, never a pill.
   adds `history begins <hour>` instead of implying the full window was observed.
   The `30d` and `90d` options only return more than seven days once
   `mttr_trend.pipe` is deployed with its raised `limit` default; the label reports
-  what actually came back either way.
+  what actually came back either way. The dashboard always asks for the widest
+  window (`start_ms=0`, `limit=2160`) and ranges the result client-side, so the
+  range control never spends a request. Tinybird ignores parameters a pipe does not
+  declare yet, so the request is safe before and after that deploy.
+- The four stage counts under the timeline come from `stage_counts`, which has no
+  time dimension. They are **all time** while the KPIs and the throughput table
+  follow the selected range, so the timeline footnote states `Stage counts are all
+  time.` rather than letting the header imply otherwise.
 - **Filter row** sits inside the Pipelines panel, directly above the table: a 12px
   `Status` label then `All`, `In progress`, `Failure`, `Success`. It wraps rather
   than scrolls at 375px. This filter is applied by the GitHub API, so the run total

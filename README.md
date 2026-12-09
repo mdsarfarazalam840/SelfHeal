@@ -188,6 +188,40 @@ The project uses the Tinybird Forward CLI. `tinybird.config.json` sets
 `dev_mode` to `branch`, so `tb build` validates on a cloud branch and `tb deploy`
 promotes it to main.
 
+Deploying requires a **workspace admin token**. The read-only pipe token the
+dashboard uses cannot deploy: `tb deploy` answers
+`No access to git. Use a Workspace admin token.` Because of that, deployment is a
+manual workflow rather than a push side effect:
+
+```bash
+# GitHub -> Actions -> tinybird-deploy -> Run workflow
+#   apply = false  -> `tb check` every pipe, then `tb deploy --dry-run`
+#   apply = true   -> validates, then deploys
+```
+
+It reads `TINYBIRD_ADMIN_TOKEN` from the repository secrets and fails loudly when
+that secret is absent, rather than reporting a green run that deployed nothing.
+Locally the same thing is one command, provided you are logged in as an admin:
+
+```bash
+tb check && tb deploy
+```
+
+`mttr_trend` takes two optional parameters, so no caller breaks when they are
+omitted:
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `start_ms` | `Int64` | `0` | Lower bound on `incident.detected_at`, epoch ms. `0` means no lower bound |
+| `limit` | `Int32` | `2160` | Hourly buckets, newest first. 2160 = 90 days |
+
+The default `limit` of 2160 is what lets the dashboard offer its `30d` and `90d`
+ranges. Until this pipe is deployed the workspace still returns 168 buckets, so
+those two buttons behave like `7d` and the range line says `history begins
+<date>` rather than implying it observed the whole window. Tinybird ignores
+parameters a pipe does not declare, so the dashboard sends them unconditionally
+and needs no change once the pipe lands.
+
 Authenticate once, then set the connection secrets. The `.connection` file
 references them through `tb_secret`, so no credential is committed:
 

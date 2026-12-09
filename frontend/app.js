@@ -85,11 +85,16 @@
     return !value || value.indexOf("__") === 0;
   }
 
-  function fetchPipe(path) {
+  function fetchPipe(path, params) {
     // The token travels as a query parameter, not an Authorization header: the
     // page is a static site on another origin, and a plain GET needs no CORS
     // preflight. The token is a read-only pipe token and is public by design.
     var url = host + path + "?token=" + encodeURIComponent(token);
+    if (params) {
+      Object.keys(params).forEach(function (key) {
+        url += "&" + encodeURIComponent(key) + "=" + encodeURIComponent(params[key]);
+      });
+    }
     return fetch(url, { cache: "no-store" }).then(function (response) {
       if (!response.ok) {
         throw new Error("Tinybird " + response.status + " for " + path);
@@ -530,7 +535,7 @@
         auditRows.length + " environment and target pairs audited.";
 
     el.dataMode.textContent = mode === "live"
-      ? "Live data from Tinybird."
+      ? "Live data from Tinybird. Stage counts are all time."
       : "Sample data. Set TINYBIRD_TOKEN in frontend/config.js to show live data.";
 
     // Re-sorting or changing the range is not a refresh, so the timestamp only
@@ -606,7 +611,14 @@
     }
 
     Promise.all([
-      fetchPipe(config.MTTR_ENDPOINT || "/v0/pipes/mttr_trend.json"),
+      // The pipe is asked for its widest window explicitly. Undeclared parameters
+      // are ignored by Tinybird, so this is safe before and after the pipe that
+      // declares start_ms/limit is deployed; the range buttons then filter the
+      // returned buckets client-side and cost no extra request.
+      fetchPipe(config.MTTR_ENDPOINT || "/v0/pipes/mttr_trend.json", {
+        start_ms: 0,
+        limit: 2160
+      }),
       fetchPipe(config.POLICY_AUDIT_ENDPOINT || "/v0/pipes/policy_audit.json"),
       fetchPipe(config.STAGE_COUNTS_ENDPOINT || "/v0/pipes/stage_counts.json")
     ]).then(function (results) {

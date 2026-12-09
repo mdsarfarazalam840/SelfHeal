@@ -1,0 +1,73 @@
+name: tinybird-deploy
+
+# Deploys the resources in tinybird/ to the Tinybird workspace.
+#
+# Manual only. A pipe or datasource change alters the live analytical layer that the
+# dashboard reads, so it is never a side effect of a push.
+#
+# Required secret: TINYBIRD_ADMIN_TOKEN, a workspace ADMIN token. The read-only pipe
+# token used by the dashboard cannot deploy: `tb deploy` refuses it with
+# "No access to git. Use a Workspace admin token." Create the admin token under
+# Tinybird -> Tokens, then add it as a repository secret.
+#
+# Validated by `tb check` in the "Check pipe syntax" step, which runs even when the
+# deploy itself is a dry run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Deploy for real. Leave false to only validate and plan."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tinybird-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TB_TOKEN: ${{ secrets.TINYBIRD_ADMIN_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # `tb deploy` diffs against git history, so a shallow clone cannot work.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Tinybird CLI
+        run: pip install "tinybird-cli>=6,<7"
+
+      - name: Require an admin token
+        run: |
+          if [ -z "${TB_TOKEN}" ]; then
+            echo "::error::TINYBIRD_ADMIN_TOKEN is not set. The dashboard's read-only pipe token cannot deploy; a workspace admin token is required."
+            exit 1
+          fi
+
+      - name: Check pipe syntax
+        working-directory: tinybird
+        run: |
+          tb --token "$TB_TOKEN" check \
+            endpoints/mttr_trend.pipe \
+            endpoints/policy_audit.pipe \
+            endpoints/stage_counts.pipe
+
+      - name: Deploy (dry run)
+        if: ${{ !inputs.apply }}
+        run: tb --token "$TB_TOKEN" deploy --dry-run
+
+      - name: Deploy
+        if: ${{ inputs.apply }}
+        run: tb --token "$TB_TOKEN" deploy

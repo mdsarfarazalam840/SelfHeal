@@ -117,6 +117,7 @@ Never relax 1-6 to make a test pass. Fix the event ID derivation instead.
 | `consume-remediate.yml` | every 5 min, dispatch | `decisions` (10) | `remediations` |
 | `keep-alive.yml` | every 12 h | - | `heartbeat` |
 | `review-backlog.yml` | hourly, dispatch | open issues + PRs | `selfheal-review` comments |
+| `tinybird-deploy.yml` | manual | - | Tinybird project deploy |
 
 Workflows chain with `gh api repos/${GITHUB_REPOSITORY}/dispatches`.
 
