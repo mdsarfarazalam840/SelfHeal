@@ -206,12 +206,26 @@ Authentication method: token from TB_TOKEN environment variable
 
 So one secret is enough:
 
-| Secret | CLI variable | Used for |
+| Secret | CLI variable | Requirement |
 |---|---|---|
-| `TINYBIRD_TOKEN` | `TB_TOKEN` | every deploy, plus `DEPLOY` on the workspace |
+| `TINYBIRD_TOKEN` | `TB_TOKEN` | workspace token with scope `WORKSPACE:DEPLOY` |
+| `TINYBIRD_HOST` | `TB_HOST` | e.g. `https://api.eu-central-1.aws.tinybird.co` |
 
-`TINYBIRD_HOST` must also be set. The dashboard's read-only `selfheal_dashboard_read`
-token cannot deploy, and neither can a user token: those produce the errors above.
+Not every workspace token has `WORKSPACE:DEPLOY`. The scope is not visible in the
+`/v0/tokens` listing, so the only reliable test is to run the deployment check. A
+token without it authenticates, resolves the workspace correctly, and then fails at
+the last step with:
+
+```
+Running against Tinybird Cloud: Workspace md_sarfarazalam840_workspaceSelfHeal
+Authentication method: token from TB_TOKEN environment variable
+» Validating deployment...
+Error: token needs scope WORKSPACE:DEPLOY
+```
+
+`tb --cloud token ls` names the candidates; the one that deploys is the token whose
+value is in the `token` field of a working local `.tinyb`. A user token is never
+enough here, and the dashboard's read-only token never is either.
 
 Two operational details follow from this and are easy to get wrong:
 
