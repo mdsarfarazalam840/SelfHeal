@@ -144,10 +144,63 @@ ul {
 .section-head,
 .panel__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--step-3);
+  row-gap: var(--step-2);
   margin-bottom: var(--step-4);
+}
+
+/* Segmented range control and status filter: flat buttons per section 6. */
+
+.seg {
+  display: flex;
+  gap: var(--step-2);
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--step-2);
+  margin-bottom: var(--step-4);
+}
+
+.filter-row__label {
+  margin-right: var(--step-1);
+}
+
+/* Sortable header: the button inherits the th typography, no extra chrome. */
+
+.sort {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  transition: color 120ms ease-out;
+}
+
+.sort:hover,
+.sort[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.run-link {
+  color: var(--text-primary);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.run-link:hover,
+.run-link:focus-visible {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
 }
 
 .section-title {

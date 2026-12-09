@@ -169,6 +169,39 @@ No ring, no halo, no pulse, no icon inside. Always accompanied by a text label a
   `--accent-dim` at 60% opacity, height proportional to remediation count.
 - Hairline grid ticks every hour, 1px, `--hairline`.
 
+### Range control and filter row
+
+Both reuse the 32px flat button from above; no new button variant is introduced.
+Selected state is `aria-pressed="true"`, which is the accent border and accent text
+rule already in section 6. Never a filled chip, never a pill.
+
+- **Range control** sits in the Event stream header: `24h` and `7d`. It filters the
+  hourly buckets the pipe already returned, so switching range costs no request.
+  The adjacent text names the window and the truth: `last 7 days · 3 of 3 buckets,
+  newest 12-08 07Z`. When a range holds no rows the text reads `no data` and the
+  table shows its empty row; the range is never silently widened to look busier.
+- **Filter row** sits inside the Pipelines panel, directly above the table: a 12px
+  `Status` label then `All`, `In progress`, `Failure`, `Success`. It wraps rather
+  than scrolls at 375px. This filter is applied by the GitHub API, so the run total
+  and the page count describe only matching runs.
+
+### Sortable header
+
+The `<th>` holds a `.sort` button that inherits the header typography: 12px
+uppercase, 500 weight, `--text-secondary`. No padding, no border, no background.
+The active column renders in `--accent`. Direction is carried by `aria-sort` on the
+`<th>` and stated in words in the panel count (`3 rows · MTTR descending`), never by
+an arrow or pictogram. Re-clicking the active column toggles direction; a new column
+starts descending so the loudest numbers come first.
+
+### Run link
+
+The `Workflow` cell of a pipeline row is an anchor to the run on GitHub, opened in a
+new tab with `rel="noopener noreferrer"`. Rest state is `--text-primary` with a
+transparent bottom border; hover and focus give `--accent` text and an `--accent`
+bottom border. It is a real link so it is keyboard reachable and behaves the way a
+link is expected to.
+
 ### Pipeline run row
 
 The Pipelines panel is a standard data table with four columns: `Workflow`,
@@ -258,6 +291,23 @@ shipped to the browser.
   is the only loading signal.
 - Never shorten the idle cadence to make the page feel faster. A demo needs the live
   window, not a permanently expensive page.
+
+### View state
+
+Range, sort, direction, status filter and page are held in the URL hash as
+`#range=168&sort=hour&dir=desc&status=all&page=1`. The hash is written with
+`history.replaceState` on every change and read on load and on `hashchange`, so a
+view can be linked, bookmarked and restored after reload. All of it is client state;
+nothing is persisted server-side.
+
+Cost rules for the controls:
+
+- Range and sort are pure client operations over data already fetched. They never
+  issue a request.
+- The status filter is a new query, so it forces a fetch and resets to page 1. Its
+  results are cached per status and page, so flipping back and forth is free.
+- A click that lands while a fetch is in flight is queued and served next, not
+  dropped.
 
 ## 8. Voice & Brand
 

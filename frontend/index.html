@@ -28,7 +28,15 @@
       <div class="section-head">
         <h2 class="section-title" id="timeline-title">Event stream</h2>
         <div class="section-head__meta">
-          <span class="meta" id="timeline-range">last 24 hours</span>
+          <div class="seg" role="group" aria-label="Time range">
+            <button class="button" type="button" data-range="24" aria-pressed="false">
+              24h
+            </button>
+            <button class="button" type="button" data-range="168" aria-pressed="true">
+              7d
+            </button>
+          </div>
+          <span class="meta" id="timeline-range">last 7 days</span>
           <button class="button" id="live-toggle" type="button" aria-pressed="false">
             Watch live
           </button>
@@ -95,6 +103,19 @@
         <h2 class="section-title" id="pipelines-title">Pipelines</h2>
         <span class="meta" id="pipelines-count">--</span>
       </div>
+      <div class="filter-row" role="group" aria-label="Filter runs by status">
+        <span class="meta filter-row__label">Status</span>
+        <button class="button" type="button" data-status="all" aria-pressed="true">All</button>
+        <button class="button" type="button" data-status="in_progress" aria-pressed="false">
+          In progress
+        </button>
+        <button class="button" type="button" data-status="failure" aria-pressed="false">
+          Failure
+        </button>
+        <button class="button" type="button" data-status="success" aria-pressed="false">
+          Success
+        </button>
+      </div>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
@@ -130,10 +151,20 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th scope="col">Hour</th>
-                <th scope="col" class="num">Remediations</th>
-                <th scope="col" class="num">MTTR min</th>
-                <th scope="col" class="num">P95 min</th>
+                <th scope="col" aria-sort="descending">
+                  <button class="sort" type="button" data-sort="hour">Hour</button>
+                </th>
+                <th scope="col" class="num">
+                  <button class="sort" type="button" data-sort="remediations">
+                    Remediations
+                  </button>
+                </th>
+                <th scope="col" class="num">
+                  <button class="sort" type="button" data-sort="mttr_minutes">MTTR min</button>
+                </th>
+                <th scope="col" class="num">
+                  <button class="sort" type="button" data-sort="p95_minutes">P95 min</button>
+                </th>
               </tr>
             </thead>
             <tbody id="throughput-body">

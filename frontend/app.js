@@ -37,8 +37,21 @@
     pipelinesNote: document.getElementById("pipelines-note"),
     pipelinesPrev: document.getElementById("pipelines-prev"),
     pipelinesNext: document.getElementById("pipelines-next"),
-    pipelinesPage: document.getElementById("pipelines-page")
+    pipelinesPage: document.getElementById("pipelines-page"),
+    timelineRange: document.getElementById("timeline-range")
   };
+
+  // View state. Range, sort, status filter and page are kept in the URL hash so a
+  // view can be linked, bookmarked and restored on reload. All of it is client
+  // state: nothing here is written to a server.
+  var rangeHours = 168;
+  var sortKey = "hour";
+  var sortDir = "desc";
+  var runStatus = "all";
+
+  var rangeButtons = Array.prototype.slice.call(document.querySelectorAll("[data-range]"));
+  var sortButtons = Array.prototype.slice.call(document.querySelectorAll("[data-sort]"));
+  var statusButtons = Array.prototype.slice.call(document.querySelectorAll("[data-status]"));
 
   var SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -116,6 +129,162 @@
     }
   }
 
+  // ---- View state --------------------------------------------------------
+
+  var RANGE_LABEL = { 24: "last 24 hours", 168: "last 7 days" };
+  var SORT_LABEL = {
+    hour: "hour",
+    remediations: "remediations",
+    mttr_minutes: "MTTR",
+    p95_minutes: "P95"
+  };
+  var FILTER_LABEL = {
+    all: "all statuses",
+    in_progress: "in progress",
+    failure: "failures",
+    success: "successes"
+  };
+
+  var lastData = null;
+  var markRefresh = false;
+
+  function rowTime(value) {
+    var text = String(value || "").replace(" ", "T");
+    if (!/([Zz]|[+-]\d{2}:?\d{2})$/.test(text)) {
+      text += "Z";
+    }
+    return new Date(text).getTime();
+  }
+
+  function readHash() {
+    var out = {};
+    var raw = String(window.location.hash || "").replace(/^#/, "");
+    if (!raw) {
+      return out;
+    }
+    raw.split("&").forEach(function (pair) {
+      var idx = pair.indexOf("=");
+      if (idx === -1) {
+        return;
+      }
+      out[decodeURIComponent(pair.slice(0, idx))] = decodeURIComponent(pair.slice(idx + 1));
+    });
+    return out;
+  }
+
+  function writeHash() {
+    var next = "#" + [
+      "range=" + rangeHours,
+      "sort=" + sortKey,
+      "dir=" + sortDir,
+      "status=" + runStatus,
+      "page=" + runsPage
+    ].join("&");
+    if (window.location.hash !== next) {
+      window.history.replaceState(null, "", next);
+    }
+  }
+
+  function applyHash() {
+    var state = readHash();
+    if (state.range === "24" || state.range === "168") {
+      rangeHours = Number(state.range);
+    }
+    if (Object.prototype.hasOwnProperty.call(SORT_LABEL, state.sort)) {
+      sortKey = state.sort;
+    }
+    if (state.dir === "asc" || state.dir === "desc") {
+      sortDir = state.dir;
+    }
+    if (Object.prototype.hasOwnProperty.call(FILTER_LABEL, state.status)) {
+      runStatus = state.status;
+    }
+    if (/^\d+$/.test(String(state.page || ""))) {
+      runsPage = Math.max(1, Number(state.page));
+    }
+  }
+
+  // The pipe returns up to 168 hourly buckets. Filtering here is honest: every row
+  // the range keeps is a row the pipe actually returned.
+  function rowsInRange(rows, hours) {
+    var cutoff = Date.now() - hours * 3600000;
+    return rows.filter(function (row) {
+      var t = rowTime(row.hour);
+      return Number.isNaN(t) ? true : t >= cutoff;
+    });
+  }
+
+  function sortRows(rows) {
+    var copy = rows.slice();
+    copy.sort(function (a, b) {
+      var cmp;
+      if (sortKey === "hour") {
+        cmp = rowTime(a.hour) - rowTime(b.hour);
+      } else {
+        cmp = (Number(a[sortKey]) || 0) - (Number(b[sortKey]) || 0);
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return copy;
+  }
+
+  function newestHour(rows) {
+    var best = null;
+    var bestTime = -Infinity;
+    rows.forEach(function (row) {
+      var t = rowTime(row.hour);
+      if (!Number.isNaN(t) && t > bestTime) {
+        bestTime = t;
+        best = row.hour;
+      }
+    });
+    return best;
+  }
+
+  function renderControls(allRows, visibleRows) {
+    rangeButtons.forEach(function (btn) {
+      btn.setAttribute("aria-pressed",
+        Number(btn.getAttribute("data-range")) === rangeHours ? "true" : "false");
+    });
+
+    if (el.timelineRange) {
+      var span = RANGE_LABEL[rangeHours] || "";
+      var newest = newestHour(allRows);
+      el.timelineRange.textContent = visibleRows.length === 0
+        ? span + " · no data"
+        : span + " · " + visibleRows.length + " of " + allRows.length +
+          " buckets, newest " + formatHour(newest);
+    }
+
+    sortButtons.forEach(function (btn) {
+      var key = btn.getAttribute("data-sort");
+      btn.setAttribute("aria-pressed", key === sortKey ? "true" : "false");
+      var th = btn.closest ? btn.closest("th") : null;
+      if (!th) {
+        return;
+      }
+      if (key === sortKey) {
+        th.setAttribute("aria-sort", sortDir === "asc" ? "ascending" : "descending");
+      } else {
+        th.removeAttribute("aria-sort");
+      }
+    });
+  }
+
+  function renderStatusButtons() {
+    statusButtons.forEach(function (btn) {
+      btn.setAttribute("aria-pressed",
+        btn.getAttribute("data-status") === runStatus ? "true" : "false");
+    });
+  }
+
+  function rerender() {
+    if (!lastData) {
+      return;
+    }
+    apply(lastData.rows, lastData.auditRows, lastData.stageRows, lastData.mode);
+  }
+
   function renderKpis(rows, auditRows) {
     var totalRemediations = 0;
     var weighted = 0;
@@ -136,7 +305,9 @@
     });
 
     el.mttr.textContent = totalRemediations > 0 ? formatNumber(mttr, 1) : "--";
-    el.mttrMeta.textContent = hours > 0 ? hours + " hourly buckets" : "last 24 hours";
+    el.mttrMeta.textContent = hours > 0
+      ? hours + " hourly buckets"
+      : (RANGE_LABEL[rangeHours] || "no data in range");
     el.remediations.textContent = formatNumber(totalRemediations);
     el.denials.textContent = formatNumber(denials);
     el.denialMeta.textContent = approvals + " approved decisions";
@@ -196,7 +367,8 @@
       el.throughputBody.appendChild(tr);
     });
 
-    el.throughputCount.textContent = recent.length + " rows";
+    el.throughputCount.textContent = recent.length + " rows · " +
+      SORT_LABEL[sortKey] + (sortDir === "asc" ? " ascending" : " descending");
   }
 
   function renderAudit(rows) {
@@ -312,12 +484,17 @@
     });
   }
 
-  function apply(rows, auditRows, stageRows, mode) {
-    renderKpis(rows, auditRows);
-    renderTable(rows);
+  function apply(allRows, auditRows, stageRows, mode) {
+    lastData = { rows: allRows, auditRows: auditRows, stageRows: stageRows, mode: mode };
+
+    var visible = sortRows(rowsInRange(allRows, rangeHours));
+
+    renderKpis(visible, auditRows);
+    renderTable(visible);
     renderAudit(auditRows);
-    renderDensity(rows);
+    renderDensity(visible);
     renderCounts(stageRows);
+    renderControls(allRows, visible);
 
     el.auditFoot.textContent = auditRows.length === 0
       ? "Production requires explicit approval."
@@ -327,7 +504,13 @@
     el.dataMode.textContent = mode === "live"
       ? "Live data from Tinybird."
       : "Sample data. Set TINYBIRD_TOKEN in frontend/config.js to show live data.";
-    el.lastRefresh.textContent = "refreshed " + new Date().toISOString().slice(11, 19) + "Z";
+
+    // Re-sorting or changing the range is not a refresh, so the timestamp only
+    // moves when the data was actually fetched again.
+    if (markRefresh) {
+      el.lastRefresh.textContent = "refreshed " + new Date().toISOString().slice(11, 19) + "Z";
+      markRefresh = false;
+    }
   }
 
   var live = false;
@@ -387,6 +570,7 @@
     inFlight = true;
 
     if (isPlaceholder(token)) {
+      markRefresh = true;
       apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
       inFlight = false;
       schedule();
@@ -401,6 +585,7 @@
       var rows = results[0] || [];
       var auditRows = results[1] || [];
       var stageRows = results[2] || [];
+      markRefresh = true;
       if (rows.length === 0 && auditRows.length === 0 && stageRows.length === 0) {
         apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
       } else {
@@ -408,6 +593,7 @@
       }
     }).catch(function () {
       // No console error: the dashboard falls back and says so in the UI.
+      markRefresh = true;
       apply(demoMttr(), demoAudit(), demoStageCounts(), "demo");
     }).then(function () {
       inFlight = false;
@@ -427,7 +613,11 @@
   // exhaust the limit in five minutes. It backs off when the budget runs low.
   var runsTimer = null;
   var runsInFlight = false;
+  var runsQueued = null;
   var runsBackoffUntil = 0;
+  // The status whose rows are currently on screen. A failed or blocked fetch must
+  // never leave rows that belong to a different filter under a pressed chip.
+  var renderedStatus = null;
   var runsPage = 1;
   var runsPageCount = 1;
   var runsTotal = 0;
@@ -511,7 +701,19 @@
       var row = document.createElement("tr");
 
       var name = document.createElement("td");
-      name.textContent = run.name || "workflow";
+      if (run.html_url) {
+        // The table is a summary; the run itself lives on GitHub. A real anchor
+        // keeps it keyboard reachable and openable in a new tab.
+        var link = document.createElement("a");
+        link.className = "run-link";
+        link.href = run.html_url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = run.name || "workflow";
+        name.appendChild(link);
+      } else {
+        name.textContent = run.name || "workflow";
+      }
       row.appendChild(name);
 
       var status = document.createElement("td");
@@ -542,9 +744,15 @@
       el.pipelinesBody.appendChild(row);
     });
 
-    el.pipelinesCount.textContent = active
-      ? active + (active === 1 ? " run in flight" : " runs in flight")
-      : runs.length + " recent runs";
+    if (runStatus === "all") {
+      el.pipelinesCount.textContent = active
+        ? active + (active === 1 ? " run in flight" : " runs in flight")
+        : runs.length + " recent runs";
+    } else {
+      el.pipelinesCount.textContent = runs.length +
+        (runs.length === 1 ? " match" : " matches") +
+        (active ? " · " + active + " in flight" : "");
+    }
   }
 
   // GitHub exposes Link through Access-Control-Expose-Headers, so the last page
@@ -557,9 +765,13 @@
     return match ? Number(match[1]) : null;
   }
 
-  function fetchRuns(page) {
+  function fetchRuns(page, status) {
     var url = "https://api.github.com/repos/" + repo + "/actions/runs?per_page=" +
       ACTIONS_PAGE_SIZE + "&page=" + page;
+    if (status && status !== "all") {
+      // Server-side filter, so the page count and total reflect only matching runs.
+      url += "&status=" + encodeURIComponent(status);
+    }
     return fetch(url, {
       cache: "no-store",
       headers: { Accept: "application/vnd.github+json" }
@@ -604,8 +816,36 @@
   }
 
   function applyRunsPage(payload) {
+    renderedStatus = runStatus;
     renderRuns(payload.runs);
     renderPager();
+  }
+
+  // Used when the loaded rows cannot be vouched for: no data is shown rather than
+  // another filter's rows, and the pager stops quoting a total it cannot stand behind.
+  function renderRunsUnavailable() {
+    if (!el.pipelinesBody) {
+      return;
+    }
+    clear(el.pipelinesBody);
+    var row = document.createElement("tr");
+    var cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.className = "table-empty";
+    cell.textContent = "Runs unavailable for this filter";
+    row.appendChild(cell);
+    el.pipelinesBody.appendChild(row);
+    el.pipelinesCount.textContent = "--";
+    if (el.pipelinesPage) {
+      el.pipelinesPage.textContent = "Page --";
+    }
+    if (el.pipelinesPrev) {
+      el.pipelinesPrev.disabled = true;
+    }
+    if (el.pipelinesNext) {
+      el.pipelinesNext.disabled = true;
+    }
+    renderedStatus = null;
   }
 
   function setRunsNote(text) {
@@ -618,47 +858,67 @@
     Math.round(ACTIONS_REFRESH_MS / 1000) +
     "s; other pages load on demand inside the 60 requests per hour budget.";
 
+  function cacheKey(status, page) {
+    return status + ":" + page;
+  }
+
   function loadRuns(page, force) {
     if (!repo || !el.pipelinesBody) {
       return;
     }
     var target = page || 1;
+    var key = cacheKey(runStatus, target);
 
-    if (!force && runsCache[target]) {
+    if (!force && runsCache[key]) {
       runsPage = target;
-      applyRunsPage(runsCache[target]);
+      applyRunsPage(runsCache[key]);
       setRunsNote(RUNS_NOTE);
       return;
     }
 
     if (runsInFlight) {
+      // A click while a fetch is in flight is queued, not dropped.
+      runsQueued = target;
       return;
     }
     if (Date.now() < runsBackoffUntil) {
       setRunsNote("GitHub API budget is low. Runs resume when the hourly window resets.");
+      if (renderedStatus !== runStatus) {
+        renderRunsUnavailable();
+      }
       scheduleRuns();
       return;
     }
 
     runsInFlight = true;
-    fetchRuns(target).then(function (result) {
+    fetchRuns(target, runStatus).then(function (result) {
       var payload = { runs: result.runs, total: result.total, lastPage: result.lastPage };
-      var keys = Object.keys(runsCache);
-      if (keys.length >= MAX_CACHED_PAGES) {
+      if (Object.keys(runsCache).length >= MAX_CACHED_PAGES) {
         runsCache = {};
       }
-      runsCache[target] = payload;
+      runsCache[key] = payload;
       runsPage = target;
       runsPageCount = result.lastPage;
       runsTotal = result.total;
       applyRunsPage(payload);
       setRunsNote(RUNS_NOTE);
+      writeHash();
     }).catch(function (error) {
       setRunsNote(String(error.message) === "rate limited"
         ? "GitHub API rate limit reached. Runs resume when the hourly window resets."
         : "GitHub Actions runs unavailable. The event stream is unaffected.");
+      if (renderedStatus !== runStatus) {
+        renderRunsUnavailable();
+      }
     }).then(function () {
       runsInFlight = false;
+      if (runsQueued !== null && runsQueued !== target) {
+        var next = runsQueued;
+        runsQueued = null;
+        loadRuns(next, false);
+        return;
+      }
+      runsQueued = null;
       scheduleRuns();
     });
   }
@@ -668,6 +928,7 @@
       return;
     }
     loadRuns(page, false);
+    writeHash();
   }
 
   function scheduleRuns() {
@@ -700,9 +961,64 @@
     });
   }
 
+  // Range: filters the hourly buckets the pipe already returned. Nothing is
+  // refetched, so switching range costs no requests against the daily budget.
+  rangeButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var next = Number(btn.getAttribute("data-range"));
+      if (next === rangeHours) {
+        return;
+      }
+      rangeHours = next;
+      writeHash();
+      rerender();
+    });
+  });
+
+  // Sort: the same column toggles direction; a new column starts descending, which
+  // puts the loudest numbers first.
+  sortButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var key = btn.getAttribute("data-sort");
+      if (key === sortKey) {
+        sortDir = sortDir === "asc" ? "desc" : "asc";
+      } else {
+        sortKey = key;
+        sortDir = "desc";
+      }
+      writeHash();
+      rerender();
+    });
+  });
+
+  // Status filter: applied by the GitHub API, so the total and the page count
+  // describe only the matching runs.
+  statusButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var next = btn.getAttribute("data-status");
+      if (next === runStatus) {
+        return;
+      }
+      runStatus = next;
+      runsPage = 1;
+      renderStatusButtons();
+      writeHash();
+      loadRuns(1, true);
+    });
+  });
+
   if (el.liveToggle) {
     el.liveToggle.addEventListener("click", toggleLive);
   }
+
+  // A hand-edited or shared hash is applied live. replaceState does not fire this,
+  // so only genuine navigation reaches here.
+  window.addEventListener("hashchange", function () {
+    applyHash();
+    renderStatusButtons();
+    rerender();
+    loadRuns(runsPage, true);
+  });
 
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) {
@@ -720,7 +1036,10 @@
     loadRuns(runsPage, true);
   });
 
+  applyHash();
   setLiveButton();
+  renderStatusButtons();
+  writeHash();
   load();
-  loadRuns(1, true);
+  loadRuns(runsPage, true);
 }());
