@@ -89,13 +89,34 @@ jobs:
               print(f"::error::token rejected by {host} with HTTP {e.code}: {e.read()[:200]!r}")
               raise SystemExit(1)
 
+          # /v0/auth is the same call `tb auth login` makes. is_user is the field that
+          # separates a user token from a workspace token, and it is what `tb deploy`
+          # actually needs.
           user = os.environ.get("TB_USER_TOKEN", "").strip()
           if not user:
               print("::error::No user token. `tb deploy` creates a git release and rejects a "
                     "workspace token with 'Forbidden: invalid user authentication'. Set the "
                     "TB_USER_TOKEN secret (or TINYBIRD_USER_TOKEN) from `tb auth login`.")
               raise SystemExit(1)
-          print(f"user token present: length={len(user)} segments={len(user.split('.'))}")
+
+          req = urllib.request.Request(
+              host.rstrip("/") + "/v0/auth",
+              headers={"Authorization": "Bearer " + user},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  info = json.loads(r.read())
+          except urllib.error.HTTPError as e:
+              print(f"::error::user token rejected with HTTP {e.code}: {e.read()[:200]!r}")
+              raise SystemExit(1)
+
+          print(f"user token: is_valid={info.get('is_valid')} is_user={info.get('is_user')}")
+          if not info.get("is_user"):
+              print("::error::TB_USER_TOKEN is not a user token (is_user=false). It is most "
+                    "likely a workspace/admin token. `tb deploy` needs the User Token from "
+                    "Tinybird -> Auth tokens, the same value TB_USER_TOKEN holds locally "
+                    "after `tb auth login`.")
+              raise SystemExit(1)
           PY
         env:
           TINYBIRD_HOST: ${{ secrets.TINYBIRD_HOST }}
