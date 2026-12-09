@@ -175,11 +175,16 @@ Both reuse the 32px flat button from above; no new button variant is introduced.
 Selected state is `aria-pressed="true"`, which is the accent border and accent text
 rule already in section 6. Never a filled chip, never a pill.
 
-- **Range control** sits in the Event stream header: `24h` and `7d`. It filters the
-  hourly buckets the pipe already returned, so switching range costs no request.
-  The adjacent text names the window and the truth: `last 7 days · 3 of 3 buckets,
-  newest 12-08 07Z`. When a range holds no rows the text reads `no data` and the
-  table shows its empty row; the range is never silently widened to look busier.
+- **Range control** sits in the Event stream header: `24h`, `7d`, `30d`, `90d`. It
+  filters the hourly buckets the pipe already returned, so switching range costs no
+  request. The adjacent text names the window and the truth: `last 7 days · 3 of 3
+  buckets, newest 12-08 07Z`. When a range holds no rows the text reads `no data`
+  and the table shows its empty row; the range is never silently widened to look
+  busier. When the retained history is shorter than the window asked for, the text
+  adds `history begins <hour>` instead of implying the full window was observed.
+  The `30d` and `90d` options only return more than seven days once
+  `mttr_trend.pipe` is deployed with its raised `limit` default; the label reports
+  what actually came back either way.
 - **Filter row** sits inside the Pipelines panel, directly above the table: a 12px
   `Status` label then `All`, `In progress`, `Failure`, `Success`. It wraps rather
   than scrolls at 375px. This filter is applied by the GitHub API, so the run total
@@ -273,15 +278,27 @@ Pipelines panel, a separate budget against a different limit:
 
 | State | Interval | Requests per hour (one tab) |
 |---|---|---|
-| Idle or live | 90 s | 40 |
+| Idle or live | 300 s | 12 |
 | Tab hidden | paused | 0 |
 
 The GitHub REST API allows 60 unauthenticated requests per hour per IP, so this panel
 polls on its own slow cadence and **ignores** the `Watch live` window; speeding it to
-5 s would exhaust the limit in under five minutes. The panel reads
-`X-RateLimit-Remaining` and stops polling, with a visible note, when it falls to 5. It
-uses no token: the repository is public, so the data is public and no credential is
-shipped to the browser.
+5 s would exhaust the limit in under five minutes. Background polling is deliberately
+cheap (12/hour) so that interactive use — status filters and paging — always has budget
+left. It uses no token: the repository is public, so the data is public and no
+credential is shipped to the browser.
+
+Budget exhaustion rules, learned the hard way:
+
+- A low `X-RateLimit-Remaining` is a **warning, never a lock**. Only a real `403`/`429`
+  starts the cool-off, and the next success clears it.
+- The cool-off ends at `X-RateLimit-Reset`, not after an arbitrary fixed delay, and
+  the note states that clock time.
+- A cached page always wins over a network round trip when the click did not ask for
+  fresh data, so a filter already visited stays usable while the budget recovers, and
+  switching back to `All` is instant and free.
+- If the requested filter has no cached page, the table reads `Runs unavailable until
+  <time>` and the pager blanks. It never presents another filter's rows as matches.
 
 - A `Watch live` button in the Event stream header starts the 5 s cadence. It is a
   32px flat button per section 6, `aria-pressed` reflects state, and the button

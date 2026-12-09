@@ -12,7 +12,7 @@
   var LIVE_REFRESH_MS = Number(config.LIVE_REFRESH_MS || 5000);
   var LIVE_WINDOW_MS = Number(config.LIVE_WINDOW_MS || 120000);
   var repo = String(config.GITHUB_REPO || "");
-  var ACTIONS_REFRESH_MS = Number(config.ACTIONS_REFRESH_MS || 90000);
+  var ACTIONS_REFRESH_MS = Number(config.ACTIONS_REFRESH_MS || 300000);
   var ACTIONS_PAGE_SIZE = Number(config.ACTIONS_PAGE_SIZE || 10);
 
   var el = {
@@ -131,7 +131,12 @@
 
   // ---- View state --------------------------------------------------------
 
-  var RANGE_LABEL = { 24: "last 24 hours", 168: "last 7 days" };
+  var RANGE_LABEL = {
+    24: "last 24 hours",
+    168: "last 7 days",
+    720: "last 30 days",
+    2160: "last 90 days"
+  };
   var SORT_LABEL = {
     hour: "hour",
     remediations: "remediations",
@@ -187,7 +192,7 @@
 
   function applyHash() {
     var state = readHash();
-    if (state.range === "24" || state.range === "168") {
+    if (Object.prototype.hasOwnProperty.call(RANGE_LABEL, state.range)) {
       rangeHours = Number(state.range);
     }
     if (Object.prototype.hasOwnProperty.call(SORT_LABEL, state.sort)) {
@@ -228,17 +233,28 @@
     return copy;
   }
 
-  function newestHour(rows) {
+  function extremeHour(rows, wantNewest) {
     var best = null;
-    var bestTime = -Infinity;
+    var bestTime = wantNewest ? -Infinity : Infinity;
     rows.forEach(function (row) {
       var t = rowTime(row.hour);
-      if (!Number.isNaN(t) && t > bestTime) {
+      if (Number.isNaN(t)) {
+        return;
+      }
+      if (wantNewest ? t > bestTime : t < bestTime) {
         bestTime = t;
         best = row.hour;
       }
     });
     return best;
+  }
+
+  function newestHour(rows) {
+    return extremeHour(rows, true);
+  }
+
+  function oldestHour(rows) {
+    return extremeHour(rows, false);
   }
 
   function renderControls(allRows, visibleRows) {
@@ -250,10 +266,22 @@
     if (el.timelineRange) {
       var span = RANGE_LABEL[rangeHours] || "";
       var newest = newestHour(allRows);
-      el.timelineRange.textContent = visibleRows.length === 0
-        ? span + " · no data"
-        : span + " · " + visibleRows.length + " of " + allRows.length +
+      var oldest = oldestHour(allRows);
+
+      if (visibleRows.length === 0) {
+        el.timelineRange.textContent = span + " · no data";
+      } else {
+        var text = span + " · " + visibleRows.length + " of " + allRows.length +
           " buckets, newest " + formatHour(newest);
+        // Say so when the retained history is shorter than the window asked for,
+        // rather than implying the full window was observed.
+        var cutoff = Date.now() - rangeHours * 3600000;
+        var tolerance = Math.max(2 * 3600000, rangeHours * 3600000 * 0.05);
+        if (oldest && rowTime(oldest) - cutoff > tolerance) {
+          text += " · history begins " + formatHour(oldest);
+        }
+        el.timelineRange.textContent = text;
+      }
     }
 
     sortButtons.forEach(function (btn) {
@@ -614,7 +642,12 @@
   var runsTimer = null;
   var runsInFlight = false;
   var runsQueued = null;
-  var runsBackoffUntil = 0;
+  // Set only from a real 403/429 and cleared by the next success. The hourly budget
+  // running low is a warning, never a lock: a user-initiated fetch is allowed to
+  // spend the last few requests.
+  var rateLimitedUntil = 0;
+  var rateLimitResetAt = 0;
+  var budgetLeft = null;
   // The status whose rows are currently on screen. A failed or blocked fetch must
   // never leave rows that belong to a different filter under a pressed chip.
   var renderedStatus = null;
@@ -679,7 +712,7 @@
       : date.toISOString().slice(5, 16).replace("T", " ") + "Z";
   }
 
-  function renderRuns(runs) {
+  function renderRuns(runs, status) {
     if (!el.pipelinesBody) {
       return;
     }
@@ -689,7 +722,9 @@
       var emptyCell = document.createElement("td");
       emptyCell.colSpan = 4;
       emptyCell.className = "table-empty";
-      emptyCell.textContent = "No runs reported";
+      emptyCell.textContent = status && status !== "all"
+        ? "No runs match this status"
+        : "No runs reported";
       emptyRow.appendChild(emptyCell);
       el.pipelinesBody.appendChild(emptyRow);
       el.pipelinesCount.textContent = "0 runs";
@@ -744,7 +779,7 @@
       el.pipelinesBody.appendChild(row);
     });
 
-    if (runStatus === "all") {
+    if (!status || status === "all") {
       el.pipelinesCount.textContent = active
         ? active + (active === 1 ? " run in flight" : " runs in flight")
         : runs.length + " recent runs";
@@ -777,15 +812,26 @@
       headers: { Accept: "application/vnd.github+json" }
     }).then(function (response) {
       var remaining = Number(response.headers.get("X-RateLimit-Remaining"));
-      if (!Number.isNaN(remaining) && remaining <= 5) {
-        runsBackoffUntil = Date.now() + 600000;
-      }
+      var reset = Number(response.headers.get("X-RateLimit-Reset"));
+      budgetLeft = Number.isNaN(remaining) ? null : remaining;
+
       if (response.status === 403 || response.status === 429) {
+        var retryAfter = Number(response.headers.get("Retry-After"));
+        if (!Number.isNaN(reset) && reset > 0) {
+          rateLimitResetAt = reset * 1000;
+        } else if (retryAfter > 0) {
+          rateLimitResetAt = Date.now() + retryAfter * 1000;
+        } else {
+          rateLimitResetAt = Date.now() + 600000;
+        }
+        rateLimitedUntil = rateLimitResetAt;
         throw new Error("rate limited");
       }
       if (!response.ok) {
         throw new Error("GitHub " + response.status);
       }
+      rateLimitedUntil = 0;
+      rateLimitResetAt = 0;
       var linkedLast = lastPageFromLink(response.headers.get("Link"));
       return response.json().then(function (body) {
         var total = Number(body.total_count) || 0;
@@ -815,15 +861,17 @@
     }
   }
 
-  function applyRunsPage(payload) {
-    renderedStatus = runStatus;
-    renderRuns(payload.runs);
+  // The status is captured at fetch time: the chip may have moved on while the
+  // request was in flight, and the rows belong to the status that was asked for.
+  function applyRunsPage(payload, status) {
+    renderedStatus = status;
+    renderRuns(payload.runs, status);
     renderPager();
   }
 
   // Used when the loaded rows cannot be vouched for: no data is shown rather than
   // another filter's rows, and the pager stops quoting a total it cannot stand behind.
-  function renderRunsUnavailable() {
+  function renderRunsUnavailable(message) {
     if (!el.pipelinesBody) {
       return;
     }
@@ -832,7 +880,7 @@
     var cell = document.createElement("td");
     cell.colSpan = 4;
     cell.className = "table-empty";
-    cell.textContent = "Runs unavailable for this filter";
+    cell.textContent = message || "Runs unavailable for this filter";
     row.appendChild(cell);
     el.pipelinesBody.appendChild(row);
     el.pipelinesCount.textContent = "--";
@@ -862,17 +910,50 @@
     return status + ":" + page;
   }
 
+  // Bare clock time, so callers can write their own preposition.
+  function resetLabel() {
+    if (!rateLimitResetAt) {
+      return "";
+    }
+    return new Date(rateLimitResetAt).toISOString().slice(11, 16) + "Z";
+  }
+
+  function budgetNote(usedCache) {
+    if (rateLimitedUntil) {
+      var reset = resetLabel();
+      return "GitHub API hourly limit reached. Requests resume" +
+        (reset ? " at " + reset : " when the window resets") +
+        (usedCache ? ". Showing the last loaded page." : ".");
+    }
+    if (budgetLeft !== null && budgetLeft <= 5) {
+      var left = resetLabel();
+      return "GitHub API budget nearly spent: " + budgetLeft +
+        " requests left this hour" + (left ? ", reset at " + left : "") + ".";
+    }
+    return RUNS_NOTE;
+  }
+
+  function unavailableText() {
+    var reset = resetLabel();
+    return reset ? "Runs unavailable until " + reset : "Runs unavailable for this filter";
+  }
+
   function loadRuns(page, force) {
     if (!repo || !el.pipelinesBody) {
       return;
     }
     var target = page || 1;
-    var key = cacheKey(runStatus, target);
+    var status = runStatus;
+    var key = cacheKey(status, target);
 
-    if (!force && runsCache[key]) {
+    // A cached page always wins over a network round trip when the caller did not
+    // ask for fresh data. This is what makes switching back to a filter you have
+    // already seen instant, and it keeps working when the budget is exhausted.
+    if (runsCache[key] && !force) {
       runsPage = target;
-      applyRunsPage(runsCache[key]);
-      setRunsNote(RUNS_NOTE);
+      applyRunsPage(runsCache[key], status);
+      setRunsNote(budgetNote(true));
+      writeHash();
       return;
     }
 
@@ -881,17 +962,24 @@
       runsQueued = target;
       return;
     }
-    if (Date.now() < runsBackoffUntil) {
-      setRunsNote("GitHub API budget is low. Runs resume when the hourly window resets.");
-      if (renderedStatus !== runStatus) {
-        renderRunsUnavailable();
+
+    // Locked out: show whatever we already hold for this filter rather than a blank
+    // table, and say exactly when requests resume.
+    if (Date.now() < rateLimitedUntil) {
+      if (runsCache[key]) {
+        runsPage = target;
+        applyRunsPage(runsCache[key], status);
+        setRunsNote(budgetNote(true));
+      } else {
+        renderRunsUnavailable(unavailableText());
+        setRunsNote(budgetNote(false));
       }
       scheduleRuns();
       return;
     }
 
     runsInFlight = true;
-    fetchRuns(target, runStatus).then(function (result) {
+    fetchRuns(target, status).then(function (result) {
       var payload = { runs: result.runs, total: result.total, lastPage: result.lastPage };
       if (Object.keys(runsCache).length >= MAX_CACHED_PAGES) {
         runsCache = {};
@@ -900,15 +988,23 @@
       runsPage = target;
       runsPageCount = result.lastPage;
       runsTotal = result.total;
-      applyRunsPage(payload);
-      setRunsNote(RUNS_NOTE);
+      applyRunsPage(payload, status);
+      setRunsNote(budgetNote(false));
       writeHash();
     }).catch(function (error) {
-      setRunsNote(String(error.message) === "rate limited"
-        ? "GitHub API rate limit reached. Runs resume when the hourly window resets."
-        : "GitHub Actions runs unavailable. The event stream is unaffected.");
-      if (renderedStatus !== runStatus) {
-        renderRunsUnavailable();
+      if (String(error.message) === "rate limited") {
+        if (runsCache[key]) {
+          applyRunsPage(runsCache[key], status);
+          setRunsNote(budgetNote(true));
+        } else {
+          renderRunsUnavailable(unavailableText());
+          setRunsNote(budgetNote(false));
+        }
+      } else {
+        if (renderedStatus !== status) {
+          renderRunsUnavailable("Runs unavailable for this filter");
+        }
+        setRunsNote("GitHub Actions runs unavailable. The event stream is unaffected.");
       }
     }).then(function () {
       runsInFlight = false;
@@ -1003,7 +1099,9 @@
       runsPage = 1;
       renderStatusButtons();
       writeHash();
-      loadRuns(1, true);
+      // Not forced: if this filter was seen before, its cached page is shown at
+      // once and no request is spent.
+      loadRuns(1, false);
     });
   });
 

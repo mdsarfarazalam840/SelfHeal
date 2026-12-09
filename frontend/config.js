@@ -21,8 +21,9 @@ window.SELFHEAL_CONFIG = {
   // Pipelines panel. The repository is public, so the GitHub REST API answers
   // without a token and sends Access-Control-Allow-Origin: *. The limit is 60
   // requests per hour per IP, so this cadence is deliberately slow and ignores
-  // the Watch live window. No credential is shipped to the browser.
+  // the Watch live window. Polling is deliberately slow so interactive use
+  // (status filters, paging) has budget left over. No credential is shipped.
   GITHUB_REPO: "mdsarfarazalam840/SelfHeal",
-  ACTIONS_REFRESH_MS: 90000,
+  ACTIONS_REFRESH_MS: 300000,
   ACTIONS_PAGE_SIZE: 10
 };

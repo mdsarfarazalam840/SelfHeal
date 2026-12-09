@@ -2,9 +2,17 @@ TOKEN selfheal_dashboard_read READ
 
 DESCRIPTION >
     Mean Time To Remediation, bucketed by hour. One row per hour that had at least
-    one successful remediation in the last seven days. Kafka data sources are
-    append-only, so events are deduplicated by event_id before the join. MTTR is
-    remediation.completed_at minus incident.detected_at, both epoch milliseconds.
+    one successful remediation. Kafka data sources are append-only, so events are
+    deduplicated by event_id before the join. MTTR is remediation.completed_at
+    minus incident.detected_at, both epoch milliseconds.
+
+    Parameters, both optional so existing callers keep working:
+      start_ms  Int64, default 0 (no lower bound). Lower bound on
+                incident.detected_at, in epoch milliseconds.
+      limit     Int32, default 2160 (90 days of hourly buckets).
+
+    The dashboard requests the widest window once and filters the returned buckets
+    client-side, so changing the visible range costs no additional request.
 
 NODE deduped_incidents
 SQL >
@@ -53,8 +61,9 @@ SQL >
         round(avg(duration_ms) / 60000.0, 2) AS mttr_minutes,
         round(quantile(0.95)(duration_ms) / 60000.0, 2) AS p95_minutes
     FROM mttr_pairs
+    WHERE detected_at >= {{ Int64(start_ms, 0) }}
     GROUP BY hour
     ORDER BY hour DESC
-    LIMIT 168
+    LIMIT {{ Int32(limit, 2160) }}
 
 TYPE endpoint
