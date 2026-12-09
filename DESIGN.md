@@ -105,9 +105,13 @@ F-pattern, top to bottom:
    density ticks below the stage rail. This is the first content element.
 3. **KPI row (full width):** four blocks separated by 1px vertical hairlines. MTTR is
    the first block and the only 48px value. Others are 28px. No icons, no cards.
-4. **Two-column body:** left column 8/12 for the remediation table, right column 4/12
+4. **Pipelines panel (full width):** live GitHub Actions runs. Answers "what is
+   running right now", which the Tinybird panels cannot: they hold domain events, not
+   workflow runs. Sits above the two-column body because it is the only element that
+   changes on a seconds timescale.
+5. **Two-column body:** left column 8/12 for the remediation table, right column 4/12
    for the policy audit list. Under 1024px they stack, table first.
-5. **Footer:** version, data source, last refresh. 12px, `--text-tertiary`.
+6. **Footer:** version, data source, last refresh. 12px, `--text-tertiary`.
 
 Left-to-right scan must hit the loudest number first: MTTR sits at the left edge of
 the KPI row, aligned to the page padding.
@@ -165,6 +169,20 @@ No ring, no halo, no pulse, no icon inside. Always accompanied by a text label a
   `--accent-dim` at 60% opacity, height proportional to remediation count.
 - Hairline grid ticks every hour, 1px, `--hairline`.
 
+### Pipeline run row
+
+The Pipelines panel is a standard data table with four columns: `Workflow`,
+`Status`, `Started`, `Duration`. No new component type is introduced.
+
+- `Status` cell is an 8px status dot plus a 12px text label, never colour alone.
+  `in_progress` and `queued` use `--warning`; `completed` + `success` uses `--success`;
+  `completed` + `failure` uses `--danger`; cancelled and skipped use `--text-tertiary`.
+- `Started` is `HH:MM:SSZ` for today and `MM-DD HH:MMZ` for earlier days, tabular.
+- `Duration` is right-aligned, tabular, `42s` or `2m 10s`, `--` while queued.
+- The panel head carries a right-aligned count of runs in flight, for example
+  `2 running`. Empty state is one row: `No runs reported`.
+- The panel foot states the data source and the polling budget in one sentence.
+
 ### Data table
 
 - No zebra stripes. Body rows separated by `1px solid var(--hairline)`.
@@ -209,6 +227,20 @@ fixed:
 | Idle (default) | 120 s | 90 |
 | Watching live | 5 s, for at most 120 s per activation | 1,440 while active |
 | Tab hidden | paused | 0 |
+
+Pipelines panel, a separate budget against a different limit:
+
+| State | Interval | Requests per hour (one tab) |
+|---|---|---|
+| Idle or live | 90 s | 40 |
+| Tab hidden | paused | 0 |
+
+The GitHub REST API allows 60 unauthenticated requests per hour per IP, so this panel
+polls on its own slow cadence and **ignores** the `Watch live` window; speeding it to
+5 s would exhaust the limit in under five minutes. The panel reads
+`X-RateLimit-Remaining` and stops polling, with a visible note, when it falls to 5. It
+uses no token: the repository is public, so the data is public and no credential is
+shipped to the browser.
 
 - A `Watch live` button in the Event stream header starts the 5 s cadence. It is a
   32px flat button per section 6, `aria-pressed` reflects state, and the button

@@ -17,5 +17,12 @@ window.SELFHEAL_CONFIG = {
   STAGE_COUNTS_ENDPOINT: "/v0/pipes/stage_counts.json",
   REFRESH_MS: 120000,
   LIVE_REFRESH_MS: 5000,
-  LIVE_WINDOW_MS: 120000
+  LIVE_WINDOW_MS: 120000,
+  // Pipelines panel. The repository is public, so the GitHub REST API answers
+  // without a token and sends Access-Control-Allow-Origin: *. The limit is 60
+  // requests per hour per IP, so this cadence is deliberately slow and ignores
+  // the Watch live window. No credential is shipped to the browser.
+  GITHUB_REPO: "mdsarfarazalam840/SelfHeal",
+  ACTIONS_REFRESH_MS: 90000,
+  ACTIONS_RUN_LIMIT: 12
 };

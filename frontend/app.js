@@ -11,6 +11,9 @@
   var REFRESH_MS = Number(config.REFRESH_MS || 120000);
   var LIVE_REFRESH_MS = Number(config.LIVE_REFRESH_MS || 5000);
   var LIVE_WINDOW_MS = Number(config.LIVE_WINDOW_MS || 120000);
+  var repo = String(config.GITHUB_REPO || "");
+  var ACTIONS_REFRESH_MS = Number(config.ACTIONS_REFRESH_MS || 90000);
+  var ACTIONS_RUN_LIMIT = Number(config.ACTIONS_RUN_LIMIT || 12);
 
   var el = {
     mttr: document.getElementById("mttr-value"),
@@ -28,7 +31,10 @@
     dataMode: document.getElementById("data-mode"),
     lastRefresh: document.getElementById("last-refresh"),
     liveToggle: document.getElementById("live-toggle"),
-    density: document.getElementById("timeline-density")
+    density: document.getElementById("timeline-density"),
+    pipelinesBody: document.getElementById("pipelines-body"),
+    pipelinesCount: document.getElementById("pipelines-count"),
+    pipelinesNote: document.getElementById("pipelines-note")
   };
 
   var SVG_NS = "http://www.w3.org/2000/svg";
@@ -411,6 +417,191 @@
     });
   }
 
+  // Pipelines: live GitHub Actions runs. The repository is public, so the REST API
+  // answers without a token and sends Access-Control-Allow-Origin: *. The
+  // unauthenticated limit is 60 requests per hour per IP, so this poller has its own
+  // slow cadence and deliberately ignores the Watch live window: at 5s it would
+  // exhaust the limit in five minutes. It backs off when the budget runs low.
+  var runsTimer = null;
+  var runsInFlight = false;
+  var runsBackoffUntil = 0;
+
+  function statusClass(run) {
+    if (run.status !== "completed") {
+      return "status-dot--warning";
+    }
+    if (run.conclusion === "success") {
+      return "status-dot--success";
+    }
+    if (run.conclusion === "failure" || run.conclusion === "timed_out") {
+      return "status-dot--danger";
+    }
+    return "run-status--idle";
+  }
+
+  function statusLabel(run) {
+    if (run.status !== "completed") {
+      return run.status === "queued" ? "queued" : "running";
+    }
+    return String(run.conclusion || "completed").replace(/_/g, " ");
+  }
+
+  function formatDuration(run) {
+    var start = new Date(run.run_started_at || run.created_at).getTime();
+    if (Number.isNaN(start)) {
+      return "--";
+    }
+    var end = run.status === "completed" ? new Date(run.updated_at).getTime() : Date.now();
+    if (Number.isNaN(end) || end < start) {
+      return "--";
+    }
+    var seconds = Math.round((end - start) / 1000);
+    if (seconds < 60) {
+      return seconds + "s";
+    }
+    var minutes = Math.floor(seconds / 60);
+    var rest = seconds % 60;
+    if (minutes < 60) {
+      return rest ? minutes + "m " + rest + "s" : minutes + "m";
+    }
+    return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+  }
+
+  function formatStarted(run) {
+    var date = new Date(String(run.created_at || ""));
+    if (Number.isNaN(date.getTime())) {
+      return "--";
+    }
+    var today = new Date().toISOString().slice(0, 10);
+    return date.toISOString().slice(0, 10) === today
+      ? date.toISOString().slice(11, 19) + "Z"
+      : date.toISOString().slice(5, 16).replace("T", " ") + "Z";
+  }
+
+  function renderRuns(runs) {
+    if (!el.pipelinesBody) {
+      return;
+    }
+    clear(el.pipelinesBody);
+    if (!runs || runs.length === 0) {
+      var emptyRow = document.createElement("tr");
+      var emptyCell = document.createElement("td");
+      emptyCell.colSpan = 4;
+      emptyCell.className = "table-empty";
+      emptyCell.textContent = "No runs reported";
+      emptyRow.appendChild(emptyCell);
+      el.pipelinesBody.appendChild(emptyRow);
+      el.pipelinesCount.textContent = "0 runs";
+      return;
+    }
+
+    var active = 0;
+    runs.forEach(function (run) {
+      var row = document.createElement("tr");
+
+      var name = document.createElement("td");
+      name.textContent = run.name || "workflow";
+      row.appendChild(name);
+
+      var status = document.createElement("td");
+      var wrap = document.createElement("span");
+      wrap.className = "run-status";
+      var dot = document.createElement("span");
+      dot.className = "status-dot " + statusClass(run);
+      dot.setAttribute("aria-hidden", "true");
+      var label = document.createElement("span");
+      label.textContent = statusLabel(run);
+      wrap.appendChild(dot);
+      wrap.appendChild(label);
+      status.appendChild(wrap);
+      row.appendChild(status);
+
+      var started = document.createElement("td");
+      started.textContent = formatStarted(run);
+      row.appendChild(started);
+
+      var duration = document.createElement("td");
+      duration.className = "num";
+      duration.textContent = formatDuration(run);
+      row.appendChild(duration);
+
+      if (run.status !== "completed") {
+        active += 1;
+      }
+      el.pipelinesBody.appendChild(row);
+    });
+
+    el.pipelinesCount.textContent = active
+      ? active + (active === 1 ? " run in flight" : " runs in flight")
+      : runs.length + " recent runs";
+  }
+
+  function fetchRuns() {
+    var url = "https://api.github.com/repos/" + repo + "/actions/runs?per_page=" +
+      ACTIONS_RUN_LIMIT;
+    return fetch(url, {
+      cache: "no-store",
+      headers: { Accept: "application/vnd.github+json" }
+    }).then(function (response) {
+      var remaining = Number(response.headers.get("X-RateLimit-Remaining"));
+      if (!Number.isNaN(remaining) && remaining <= 5) {
+        runsBackoffUntil = Date.now() + 600000;
+      }
+      if (response.status === 403 || response.status === 429) {
+        throw new Error("rate limited");
+      }
+      if (!response.ok) {
+        throw new Error("GitHub " + response.status);
+      }
+      return response.json();
+    }).then(function (body) {
+      return Array.isArray(body.workflow_runs) ? body.workflow_runs : [];
+    });
+  }
+
+  function loadRuns() {
+    if (runsInFlight || !repo || !el.pipelinesBody) {
+      return;
+    }
+    if (Date.now() < runsBackoffUntil) {
+      if (el.pipelinesNote) {
+        el.pipelinesNote.textContent =
+          "GitHub API budget is low. Runs resume when the hourly window resets.";
+      }
+      scheduleRuns();
+      return;
+    }
+    runsInFlight = true;
+    fetchRuns().then(function (runs) {
+      renderRuns(runs);
+      if (el.pipelinesNote) {
+        el.pipelinesNote.textContent =
+          "GitHub Actions runs, read from the public API. Polled every " +
+          Math.round(ACTIONS_REFRESH_MS / 1000) + "s.";
+      }
+    }).catch(function (error) {
+      if (el.pipelinesNote) {
+        el.pipelinesNote.textContent = String(error.message) === "rate limited"
+          ? "GitHub API rate limit reached. Runs resume when the hourly window resets."
+          : "GitHub Actions runs unavailable. The event stream is unaffected.";
+      }
+    }).then(function () {
+      runsInFlight = false;
+      scheduleRuns();
+    });
+  }
+
+  function scheduleRuns() {
+    if (runsTimer !== null) {
+      window.clearTimeout(runsTimer);
+    }
+    if (document.hidden) {
+      runsTimer = null;
+      return;
+    }
+    runsTimer = window.setTimeout(loadRuns, ACTIONS_REFRESH_MS);
+  }
+
   if (el.liveToggle) {
     el.liveToggle.addEventListener("click", toggleLive);
   }
@@ -421,11 +612,17 @@
         window.clearTimeout(timer);
         timer = null;
       }
+      if (runsTimer !== null) {
+        window.clearTimeout(runsTimer);
+        runsTimer = null;
+      }
       return;
     }
     load();
+    loadRuns();
   });
 
   setLiveButton();
   load();
+  loadRuns();
 }());

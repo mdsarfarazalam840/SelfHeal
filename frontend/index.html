@@ -90,6 +90,31 @@
       </div>
     </section>
 
+    <section class="panel pipelines" aria-labelledby="pipelines-title">
+      <div class="panel__head">
+        <h2 class="section-title" id="pipelines-title">Pipelines</h2>
+        <span class="meta" id="pipelines-count">--</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Workflow</th>
+              <th scope="col">Status</th>
+              <th scope="col">Started</th>
+              <th scope="col" class="num">Duration</th>
+            </tr>
+          </thead>
+          <tbody id="pipelines-body">
+            <tr>
+              <td colspan="4" class="table-empty">Loading runs</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="meta pipelines__note" id="pipelines-note">GitHub Actions runs, read from the public API.</p>
+    </section>
+
     <div class="body-grid">
       <section class="panel" aria-labelledby="throughput-title">
         <div class="panel__head">

@@ -5,7 +5,15 @@ Event-driven AIOps remediation on permanent free tiers.
 Kafka is the immutable event log. Tinybird is the permanent analytical layer.
 Supabase is the queryable current-state store. GitHub Actions is the ephemeral
 execution engine. OPA decides what may run, and a static dashboard reads three
-Tinybird pipes with a read-only token.
+Tinybird pipes with a read-only token, plus the public GitHub REST API for the
+Pipelines panel.
+
+Tinybird holds domain events, not workflow runs, so the dashboard alone could never
+show "what is running right now". The Pipelines panel fills that gap by reading
+`/repos/{owner}/{repo}/actions/runs` directly. The repository is public, that endpoint
+sends `Access-Control-Allow-Origin: *`, and it needs no token, so no credential is
+shipped to the browser. The unauthenticated budget is 60 requests per hour per IP,
+which is why this panel polls every 90s and ignores the `Watch live` window.
 
 Every event carries a deterministic UUIDv5 `event_id`, so a retry, a redelivery
 or a duplicate `workflow_dispatch` is absorbed at every layer instead of
