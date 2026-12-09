@@ -1,189 +1,79 @@
 name: tinybird-deploy
 
-# Deploys the resources in tinybird/ to the Tinybird workspace.
+# Validates, then deploys, the Tinybird datafiles under `tinybird/`.
 #
-# Manual only. A pipe or datasource change alters the live analytical layer that the
-# dashboard reads, so it is never a side effect of a push.
+# This workspace is a Forward workspace, so the Classic flow does not apply: the
+# management API refuses resource writes ("Adding or modifying pipes to this
+# workspace can only be done via deployments"), the git-release flow is gone, and
+# `GET /v0/workspaces/{id}` answers "only available for Tinybird Classic
+# workspaces". Deployment is `tb --cloud deploy`, which authenticates with the
+# workspace token alone.
 #
-# Required secret: TINYBIRD_ADMIN_TOKEN, a workspace ADMIN token. The read-only pipe
-# token used by the dashboard cannot deploy: `tb deploy` refuses it with
-# "No access to git. Use a Workspace admin token." Create the admin token under
-# Tinybird -> Tokens, then add it as a repository secret.
+# Two details that are easy to get wrong, both recorded here because they cost
+# hours to diagnose:
 #
-# Validated by `tb check` in the "Check pipe syntax" step, which runs even when the
-# deploy itself is a dry run.
+#   1. The CLI must be the Forward one. `pip install tinybird-cli` installs the
+#      Classic CLI, whose `tb deploy` speaks the git-release protocol and fails
+#      here with "Forbidden: invalid user authentication" or "No access to git".
+#      The official installer runs `uv tool install tinybird`, whose help text
+#      reads "Tinybird Forward CLI.".
+#   2. `tinybird/.tinyenv` must exist. Without it the CLI does not treat the
+#      folder as a deployment project and falls back to the Classic release path,
+#      reporting "No release on Workspace 'None'".
 
 on:
   workflow_dispatch:
     inputs:
       apply:
-        description: "Deploy for real. Leave false to only validate and plan."
+        description: "false = deployment check only, true = deploy and promote to live"
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: tinybird-deploy
-  cancel-in-progress: false
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tinybird
     env:
-      # Only the user token is global. `tb deploy` creates a git release and
-      # authenticates as a user; exporting a workspace token as TB_TOKEN alongside it
-      # makes the CLI resolve the release against the wrong context and fail with
-      # "Forbidden: invalid user authentication" or "only available for Classic
-      # workspaces". The workspace token is used per-step, only where a resource
-      # listing is needed.
-      #
-      # Accept the CLI's own variable name first, then the descriptive alias.
-      TB_USER_TOKEN: ${{ secrets.TB_USER_TOKEN || secrets.TINYBIRD_USER_TOKEN }}
+      TB_HOST: ${{ secrets.TINYBIRD_HOST }}
+      TB_TOKEN: ${{ secrets.TINYBIRD_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          # `tb deploy` diffs against git history, so a shallow clone cannot work.
-          fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+      - name: Install the Forward CLI
+        working-directory: .
+        run: |
+          curl -sSL https://tinybird.co | sh
+          test -x "$HOME/.local/bin/tb"
+          "$HOME/.local/bin/tb" --version
 
-      - name: Install Tinybird CLI
-        run: pip install "tinybird-cli>=6,<7"
-
-      - name: Validate the admin token
-        env:
-          TB_TOKEN: ${{ secrets.TINYBIRD_ADMIN_TOKEN }}
-          TINYBIRD_HOST: ${{ secrets.TINYBIRD_HOST }}
+      - name: Require credentials
         run: |
           if [ -z "${TB_TOKEN}" ]; then
-            echo "::error::TINYBIRD_ADMIN_TOKEN is not set. The dashboard's read-only pipe token cannot deploy; a workspace admin token is required."
+            echo "::error::TINYBIRD_TOKEN is not set. Deployment needs a workspace token with deploy rights; the dashboard's read-only pipe token cannot deploy."
             exit 1
           fi
+          if [ -z "${TB_HOST}" ]; then
+            echo "::error::TINYBIRD_HOST is not set (e.g. https://api.eu-central-1.aws.tinybird.co)."
+            exit 1
+          fi
+          # The CLI discovers the project by this file; without it the run falls
+          # back to the Classic release path and cannot deploy at all.
+          if [ ! -f .tinyenv ]; then
+            echo "::error::tinybird/.tinyenv is missing. It must contain VERSION=x.y.z."
+            exit 1
+          fi
+          echo "project version: $(grep -E '^VERSION=' .tinyenv || echo 'missing VERSION=')"
 
-          # Diagnose without printing the secret: length and JWT shape catch a
-          # truncated value or a stray newline, which is the most common cause of
-          # 'invalid user authentication'.
-          python - <<'PY'
-          import os, json, urllib.request, urllib.error
-
-          token = os.environ.get("TB_TOKEN", "")
-          stripped = token.strip()
-          segs = stripped.split(".")
-          print(f"token length={len(token)} stripped={len(stripped)} "
-                f"segments={len(segs)} prefix={stripped[:4]!r} "
-                f"has_whitespace={token != stripped}")
-
-          host = os.environ.get("TINYBIRD_HOST", "https://api.eu-central-1.aws.tinybird.co")
-          req = urllib.request.Request(
-              host.rstrip("/") + "/v0/pipes",
-              headers={"Authorization": "Bearer " + stripped},
-          )
-          try:
-              with urllib.request.urlopen(req, timeout=30) as r:
-                  body = json.loads(r.read())
-              print(f"token authenticates: yes, pipes visible={len(body.get('pipes', []))}")
-          except urllib.error.HTTPError as e:
-              print(f"::error::token rejected by {host} with HTTP {e.code}: {e.read()[:200]!r}")
-              raise SystemExit(1)
-
-          # /v0/auth is the same call `tb auth login` makes. is_user is the field that
-          # separates a user token from a workspace token, and it is what `tb deploy`
-          # actually needs.
-          user = os.environ.get("TB_USER_TOKEN", "").strip()
-          if not user:
-              print("::error::No user token. `tb deploy` creates a git release and rejects a "
-                    "workspace token with 'Forbidden: invalid user authentication'. Set the "
-                    "TB_USER_TOKEN secret (or TINYBIRD_USER_TOKEN) from `tb auth login`.")
-              raise SystemExit(1)
-
-          req = urllib.request.Request(
-              host.rstrip("/") + "/v0/auth",
-              headers={"Authorization": "Bearer " + user},
-          )
-          try:
-              with urllib.request.urlopen(req, timeout=30) as r:
-                  info = json.loads(r.read())
-          except urllib.error.HTTPError as e:
-              print(f"::error::user token rejected with HTTP {e.code}: {e.read()[:200]!r}")
-              raise SystemExit(1)
-
-          print(f"user token: is_valid={info.get('is_valid')} is_user={info.get('is_user')}")
-          if not info.get("is_user"):
-              print("::error::TB_USER_TOKEN is not a user token (is_user=false). It is most "
-                    "likely a workspace/admin token. `tb deploy` needs the User Token from "
-                    "Tinybird -> Auth tokens, the same value TB_USER_TOKEN holds locally "
-                    "after `tb auth login`.")
-              raise SystemExit(1)
-          PY
-
-      - name: Check pipe syntax
-        working-directory: tinybird
-        env:
-          TB_TOKEN: ${{ secrets.TINYBIRD_ADMIN_TOKEN }}
-        run: |
-          tb --token "$TB_TOKEN" check \
-            endpoints/mttr_trend.pipe \
-            endpoints/policy_audit.pipe \
-            endpoints/stage_counts.pipe
-
-      # `tb deploy` needs both tokens *in the project config file*, not in the
-      # environment. Verbatim results from the installed CLI, same tokens:
-      #
-      #   TB_TOKEN=... TB_USER_TOKEN=... tb deploy   -> Forbidden: invalid user authentication
-      #   tb auth login <user token>, then tb deploy -> No auth token provided
-      #   .tinyb in the working directory           -> passes auth, reaches the release check
-      #
-      # So the pair is written into tinybird/.tinyb, which is what a logged-in
-      # checkout has and what the CLI actually reads.
-      - name: Write the project token file
-        working-directory: tinybird
-        env:
-          TINYBIRD_HOST: ${{ secrets.TINYBIRD_HOST }}
-          TB_TOKEN: ${{ secrets.TINYBIRD_ADMIN_TOKEN }}
-        run: |
-          python - <<'PY'
-          import json, os
-
-          host = os.environ.get("TINYBIRD_HOST", "https://api.eu-central-1.aws.tinybird.co")
-          conf = {
-              "host": host.rstrip("/"),
-              "token": os.environ["TB_TOKEN"].strip(),
-              "user_token": os.environ["TB_USER_TOKEN"].strip(),
-          }
-          with open(".tinyb", "w", encoding="utf-8") as fh:
-              json.dump(conf, fh)
-          print("wrote .tinyb with keys:", sorted(conf))
-          PY
-
-      # `tb deploy` deploys "resources changed since the last git release", so a
-      # workspace with no release cannot deploy at all: "No release on Workspace
-      # 'None'". This creates the baseline once. It needs a Workspace admin token;
-      # with a lesser token it reports "No access to git. Use a Workspace admin
-      # token." and is allowed to fail here so the deploy step reports the real
-      # error rather than a masked one.
-      - name: Create the git release baseline if missing
-        working-directory: tinybird
-        continue-on-error: true
-        run: tb init --git
-
-      - name: Deploy (dry run)
-        if: ${{ !inputs.apply }}
-        working-directory: tinybird
-        run: tb deploy --dry-run
+      - name: Validate deployment
+        run: tb --cloud deploy --check
 
       - name: Deploy
         if: ${{ inputs.apply }}
-        working-directory: tinybird
-        run: tb deploy
-
-      # The token file must never leave the runner.
-      - name: Remove the project token file
-        if: always()
-        run: rm -f tinybird/.tinyb
+        run: tb --cloud deploy

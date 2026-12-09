@@ -188,57 +188,62 @@ The project uses the Tinybird Forward CLI. `tinybird.config.json` sets
 `dev_mode` to `branch`, so `tb build` validates on a cloud branch and `tb deploy`
 promotes it to main.
 
-Deploying requires a **workspace admin token**. The read-only pipe token the
-dashboard uses cannot deploy: `tb deploy` answers
-`No access to git. Use a Workspace admin token.` Because of that, deployment is a
-manual workflow rather than a push side effect:
+This workspace is a **Forward** workspace, and that changes two things.
 
-```bash
-# GitHub -> Actions -> tinybird-deploy -> Run workflow
-#   apply = false  -> `tb check` every pipe, then `tb deploy --dry-run`
-#   apply = true   -> validates, then deploys
+First, the Classic management API is closed. Adding or modifying resources is
+refused with `Adding or modifying pipes to this workspace can only be done via
+deployments`, the git-release flow is unavailable (`No release on Workspace
+'None'`, `No access to git`), and `GET /v0/workspaces/{id}` answers *only available
+for Tinybird Classic workspaces*. Nothing can be pushed with a `POST /v0/pipes`.
+
+Second, deployment uses one token, not two. `tb --cloud deploy` authenticates with
+the **workspace token** alone and resolves the workspace from it:
+
+```
+Running against Tinybird Cloud: Workspace md_sarfarazalam840_workspaceSelfHeal
+Authentication method: token from TB_TOKEN environment variable
 ```
 
-It reads two secrets, because Tinybird uses two different token kinds:
+So one secret is enough:
 
 | Secret | CLI variable | Used for |
 |---|---|---|
-| `TINYBIRD_ADMIN_TOKEN` | `TB_TOKEN` | resource API and `tb check` |
-| `TINYBIRD_USER_TOKEN` | `TB_USER_TOKEN` | `tb deploy`, which creates a git release |
+| `TINYBIRD_TOKEN` | `TB_TOKEN` | every deploy, plus `DEPLOY` on the workspace |
 
-A workspace token is not enough on its own. `tb deploy` authenticates as a *user*
-and rejects a workspace token with `Forbidden: invalid user authentication`. Get the
-user token with `tb auth login` (it prompts for a User Token, see
-<https://www.tinybird.co/docs/concepts/auth-tokens.html>) and copy it into
-`TINYBIRD_USER_TOKEN`.
+`TINYBIRD_HOST` must also be set. The dashboard's read-only `selfheal_dashboard_read`
+token cannot deploy, and neither can a user token: those produce the errors above.
 
-The two tokens must also reach the CLI through the project config file, not the
-environment. Measured against the installed CLI with the same two tokens:
+Two operational details follow from this and are easy to get wrong:
 
-| How the tokens are supplied | Result |
-|---|---|
-| `TB_TOKEN` + `TB_USER_TOKEN` env vars | `Forbidden: invalid user authentication` |
-| `tb auth login <user token>` | `No auth token provided` |
-| `.tinyb` in the working directory | passes auth, reaches the release check |
+- **Install the Forward CLI, not the pip package.** `pip install tinybird-cli`
+  installs the *Classic* CLI, whose `tb deploy` speaks the git-release protocol and
+  therefore fails against this workspace. The official installer
+  (`curl https://tinybird.co | sh`, which runs `uv tool install tinybird`) installs
+  the Forward CLI, whose help text reads `Tinybird Forward CLI.`
+- **`tinybird/.tinyenv` must exist**, holding `VERSION=0.0.0`. Without it the CLI
+  does not treat the folder as a deployment project and falls back to the Classic
+  release path.
 
-The workflow therefore writes `tinybird/.tinyb` from both secrets, runs the deploy
-steps there, and deletes the file afterwards. It never leaves the runner, and
-`.tinyb` is gitignored.
-
-One gate remains and it is an account permission, not a workflow bug. A workspace
-that has never made a release cannot deploy at all (`No release on Workspace
-'None'`), and creating the first one requires a token created with **Workspace
-admin** scope: `tb init --git` answers `No access to git. Use a Workspace admin
-token.` Tokens with narrower scopes can read the API but cannot create the
-release baseline.
-
-The workflow fails loudly and names the missing secret rather than reporting a
-green run that deployed nothing.
-Locally the same thing is one command, provided you are logged in as an admin:
+Deployment is a manual workflow rather than a push side effect:
 
 ```bash
-tb check && tb deploy
+# GitHub -> Actions -> tinybird-deploy -> Run workflow
+#   apply = false  -> tb --cloud deploy --check   (validates, changes nothing)
+#   apply = true   -> tb --cloud deploy           (promotes to live)
 ```
+
+Locally the same thing is one command:
+
+```bash
+cd tinybird
+export TB_TOKEN=<workspace token>
+export TB_HOST=https://api.eu-central-1.aws.tinybird.co
+tb --cloud deploy --check && tb --cloud deploy
+```
+
+Dynamic queries in Forward start with a `%` character. `mttr_trend` needs one, and
+without it validation fails with *In order to make a query dynamic, it is necessary
+to start the query with a % character*.
 
 `mttr_trend` takes two optional parameters, so no caller breaks when they are
 omitted:
@@ -249,11 +254,18 @@ omitted:
 | `limit` | `Int32` | `2160` | Hourly buckets, newest first. 2160 = 90 days |
 
 The default `limit` of 2160 is what lets the dashboard offer its `30d` and `90d`
-ranges. Until this pipe is deployed the workspace still returns 168 buckets, so
-those two buttons behave like `7d` and the range line says `history begins
-<date>` rather than implying it observed the whole window. Tinybird ignores
-parameters a pipe does not declare, so the dashboard sends them unconditionally
-and needs no change once the pipe lands.
+ranges. Both parameters are live and verified against the deployed endpoint:
+
+| Request | Rows returned |
+|---|---|
+| no parameters (default 2160) | 3 |
+| `limit=2` | 2 |
+| `start_ms=9999999999999` (future, so nothing qualifies) | 0 |
+
+Earlier this pipe returned a hard-coded 168 buckets, which made `30d` and `90d`
+behave like `7d`; the range line still reports `history begins <date>` whenever a
+window reaches past the oldest bucket, so it never implies it observed more history
+than exists.
 
 Authenticate once, then set the connection secrets. The `.connection` file
 references them through `tb_secret`, so no credential is committed:

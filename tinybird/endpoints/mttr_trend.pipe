@@ -55,6 +55,7 @@ SQL >
 
 NODE mttr_series
 SQL >
+    %
     SELECT
         toStartOfHour(toDateTime(intDiv(detected_at, 1000))) AS hour,
         count() AS remediations,
