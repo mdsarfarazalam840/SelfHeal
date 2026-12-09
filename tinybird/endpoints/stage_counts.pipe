@@ -7,6 +7,8 @@ DESCRIPTION >
     reports 0 instead of disappearing. The dashboard renders these counts
     directly; it must not infer one stage from another.
 
+    Counts cover all time, not the dashboard's selected range.
+
 NODE stage_events
 SQL >
     SELECT
