@@ -39,7 +39,8 @@ jobs:
       #                  release. A workspace token here fails with
       #                  "Forbidden: invalid user authentication".
       TB_TOKEN: ${{ secrets.TINYBIRD_ADMIN_TOKEN }}
-      TB_USER_TOKEN: ${{ secrets.TINYBIRD_USER_TOKEN }}
+      # Accept the CLI's own variable name first, then the descriptive alias.
+      TB_USER_TOKEN: ${{ secrets.TB_USER_TOKEN || secrets.TINYBIRD_USER_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -90,9 +91,9 @@ jobs:
 
           user = os.environ.get("TB_USER_TOKEN", "").strip()
           if not user:
-              print("::error::TINYBIRD_USER_TOKEN is not set. `tb deploy` creates a git release "
-                    "and rejects a workspace token with 'Forbidden: invalid user authentication'. "
-                    "Run `tb login`, then copy the `user_token` value from .tinyb into that secret.")
+              print("::error::No user token. `tb deploy` creates a git release and rejects a "
+                    "workspace token with 'Forbidden: invalid user authentication'. Set the "
+                    "TB_USER_TOKEN secret (or TINYBIRD_USER_TOKEN) from `tb auth login`.")
               raise SystemExit(1)
           print(f"user token present: length={len(user)} segments={len(user.split('.'))}")
           PY
