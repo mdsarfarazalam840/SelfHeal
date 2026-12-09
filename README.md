@@ -199,8 +199,21 @@ manual workflow rather than a push side effect:
 #   apply = true   -> validates, then deploys
 ```
 
-It reads `TINYBIRD_ADMIN_TOKEN` from the repository secrets and fails loudly when
-that secret is absent, rather than reporting a green run that deployed nothing.
+It reads two secrets, because Tinybird uses two different token kinds:
+
+| Secret | CLI variable | Used for |
+|---|---|---|
+| `TINYBIRD_ADMIN_TOKEN` | `TB_TOKEN` | resource API and `tb check` |
+| `TINYBIRD_USER_TOKEN` | `TB_USER_TOKEN` | `tb deploy`, which creates a git release |
+
+A workspace token is not enough on its own. `tb deploy` authenticates as a *user*
+and rejects a workspace token with `Forbidden: invalid user authentication`. Get the
+user token with `tb auth login` (it prompts for a User Token, see
+<https://www.tinybird.co/docs/concepts/auth-tokens.html>) and copy it into
+`TINYBIRD_USER_TOKEN`.
+
+The workflow fails loudly and names the missing secret rather than reporting a
+green run that deployed nothing.
 Locally the same thing is one command, provided you are logged in as an admin:
 
 ```bash
