@@ -131,8 +131,8 @@ jobs:
 
       - name: Deploy (dry run)
         if: ${{ !inputs.apply }}
-        run: tb --token "$TB_TOKEN" deploy --dry-run
+        run: tb deploy --dry-run
 
       - name: Deploy
         if: ${{ inputs.apply }}
-        run: tb --token "$TB_TOKEN" deploy
+        run: tb deploy
