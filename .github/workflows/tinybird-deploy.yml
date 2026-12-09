@@ -33,7 +33,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
+      # Two different tokens, two different jobs:
+      #   TB_TOKEN       workspace token, used for the resource API and `tb check`
+      #   TB_USER_TOKEN  *user* token, required by `tb deploy`, which creates a git
+      #                  release. A workspace token here fails with
+      #                  "Forbidden: invalid user authentication".
       TB_TOKEN: ${{ secrets.TINYBIRD_ADMIN_TOKEN }}
+      TB_USER_TOKEN: ${{ secrets.TINYBIRD_USER_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,6 +87,14 @@ jobs:
           except urllib.error.HTTPError as e:
               print(f"::error::token rejected by {host} with HTTP {e.code}: {e.read()[:200]!r}")
               raise SystemExit(1)
+
+          user = os.environ.get("TB_USER_TOKEN", "").strip()
+          if not user:
+              print("::error::TINYBIRD_USER_TOKEN is not set. `tb deploy` creates a git release "
+                    "and rejects a workspace token with 'Forbidden: invalid user authentication'. "
+                    "Run `tb login`, then copy the `user_token` value from .tinyb into that secret.")
+              raise SystemExit(1)
+          print(f"user token present: length={len(user)} segments={len(user.split('.'))}")
           PY
         env:
           TINYBIRD_HOST: ${{ secrets.TINYBIRD_HOST }}
