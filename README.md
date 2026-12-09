@@ -223,9 +223,36 @@ Authentication method: token from TB_TOKEN environment variable
 Error: token needs scope WORKSPACE:DEPLOY
 ```
 
-`tb --cloud token ls` names the candidates; the one that deploys is the token whose
-value is in the `token` field of a working local `.tinyb`. A user token is never
-enough here, and the dashboard's read-only token never is either.
+`tb --cloud token ls` names the candidates, and `tb --cloud token scopes <name>`
+prints their scopes. The three tokens that ship with this workspace do **not** carry
+`WORKSPACE:DEPLOY`:
+
+| Token | Scope |
+|---|---|
+| `admin md.sarfarazalam840@gmail.com` | `ADMIN_USER` |
+| `workspace admin token` | `ADMIN` |
+| `selfheal_dashboard_read` | `PIPES:READ` |
+
+Neither `ADMIN` nor `ADMIN_USER` satisfies the Forward deployment check, so a
+dedicated token is required:
+
+```bash
+# needs a token with ADMIN or TOKENS to create tokens
+tb --cloud token create static selfheal_deploy --scope WORKSPACE:DEPLOY
+tb --cloud token scopes selfheal_deploy      # confirms WORKSPACE:DEPLOY
+```
+
+Put that value in `TINYBIRD_TOKEN`. `tb --cloud --show-tokens token ls` prints it,
+as does the Tokens page in Tinybird Cloud. Deleting it later is
+`tb --cloud token rm selfheal_deploy`.
+
+The symptom of a token that is merely *insufficient* is easy to misread, because it
+authenticates and lists deployments fine and only fails at the write:
+
+```
+Authentication method: token from TB_TOKEN environment variable
+Error: workspace requires scope WORKSPACE:DEPLOY for this operation
+```
 
 Two operational details follow from this and are easy to get wrong:
 
