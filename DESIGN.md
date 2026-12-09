@@ -182,6 +182,14 @@ The Pipelines panel is a standard data table with four columns: `Workflow`,
 - The panel head carries a right-aligned count of runs in flight, for example
   `2 running`. Empty state is one row: `No runs reported`.
 - The panel foot states the data source and the polling budget in one sentence.
+- Pagination sits below the table, above the foot: `Previous` button, `Page 3 of 100 ·
+  2785 runs` centred and tabular, `Next` button. Both are 32px flat buttons per
+  section 6. Disabled state uses `--text-tertiary` text with a `--hairline` border and
+  the default cursor; disabled is never signalled by colour alone.
+- Page size is 10. Pages are fetched on demand and cached, because each page is one
+  request against the 60/hour GitHub budget. Only page 1 auto-refreshes; deeper pages
+  are history and are left alone until the user moves. Re-viewing a cached page costs
+  nothing.
 
 ### Data table
 

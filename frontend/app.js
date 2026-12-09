@@ -13,7 +13,7 @@
   var LIVE_WINDOW_MS = Number(config.LIVE_WINDOW_MS || 120000);
   var repo = String(config.GITHUB_REPO || "");
   var ACTIONS_REFRESH_MS = Number(config.ACTIONS_REFRESH_MS || 90000);
-  var ACTIONS_RUN_LIMIT = Number(config.ACTIONS_RUN_LIMIT || 12);
+  var ACTIONS_PAGE_SIZE = Number(config.ACTIONS_PAGE_SIZE || 10);
 
   var el = {
     mttr: document.getElementById("mttr-value"),
@@ -34,7 +34,10 @@
     density: document.getElementById("timeline-density"),
     pipelinesBody: document.getElementById("pipelines-body"),
     pipelinesCount: document.getElementById("pipelines-count"),
-    pipelinesNote: document.getElementById("pipelines-note")
+    pipelinesNote: document.getElementById("pipelines-note"),
+    pipelinesPrev: document.getElementById("pipelines-prev"),
+    pipelinesNext: document.getElementById("pipelines-next"),
+    pipelinesPage: document.getElementById("pipelines-page")
   };
 
   var SVG_NS = "http://www.w3.org/2000/svg";
@@ -425,6 +428,14 @@
   var runsTimer = null;
   var runsInFlight = false;
   var runsBackoffUntil = 0;
+  var runsPage = 1;
+  var runsPageCount = 1;
+  var runsTotal = 0;
+  var runsCache = {};
+  // Every page is one request against the 60/hour budget, so pages are kept once
+  // fetched and re-viewing them costs nothing. The bound stops a long session from
+  // holding the whole history in memory.
+  var MAX_CACHED_PAGES = 20;
 
   function statusClass(run) {
     if (run.status !== "completed") {
@@ -536,9 +547,19 @@
       : runs.length + " recent runs";
   }
 
-  function fetchRuns() {
+  // GitHub exposes Link through Access-Control-Expose-Headers, so the last page
+  // comes from rel="last" and is not guessed from total_count.
+  function lastPageFromLink(header) {
+    if (!header) {
+      return null;
+    }
+    var match = /[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(header);
+    return match ? Number(match[1]) : null;
+  }
+
+  function fetchRuns(page) {
     var url = "https://api.github.com/repos/" + repo + "/actions/runs?per_page=" +
-      ACTIONS_RUN_LIMIT;
+      ACTIONS_PAGE_SIZE + "&page=" + page;
     return fetch(url, {
       cache: "no-store",
       headers: { Accept: "application/vnd.github+json" }
@@ -553,42 +574,100 @@
       if (!response.ok) {
         throw new Error("GitHub " + response.status);
       }
-      return response.json();
-    }).then(function (body) {
-      return Array.isArray(body.workflow_runs) ? body.workflow_runs : [];
+      var linkedLast = lastPageFromLink(response.headers.get("Link"));
+      return response.json().then(function (body) {
+        var total = Number(body.total_count) || 0;
+        // Fallback only: Link is exposed by CORS and is authoritative. This endpoint
+        // paginates past 1000 results, so no artificial ceiling is applied.
+        var computed = Math.max(1, Math.ceil(total / ACTIONS_PAGE_SIZE));
+        return {
+          runs: Array.isArray(body.workflow_runs) ? body.workflow_runs : [],
+          total: total,
+          lastPage: linkedLast || computed
+        };
+      });
     });
   }
 
-  function loadRuns() {
-    if (runsInFlight || !repo || !el.pipelinesBody) {
+  function renderPager() {
+    if (!el.pipelinesPage) {
+      return;
+    }
+    el.pipelinesPage.textContent = "Page " + runsPage + " of " + runsPageCount +
+      (runsTotal ? " · " + runsTotal + " runs" : "");
+    if (el.pipelinesPrev) {
+      el.pipelinesPrev.disabled = runsPage <= 1;
+    }
+    if (el.pipelinesNext) {
+      el.pipelinesNext.disabled = runsPage >= runsPageCount;
+    }
+  }
+
+  function applyRunsPage(payload) {
+    renderRuns(payload.runs);
+    renderPager();
+  }
+
+  function setRunsNote(text) {
+    if (el.pipelinesNote) {
+      el.pipelinesNote.textContent = text;
+    }
+  }
+
+  var RUNS_NOTE = "GitHub Actions runs from the public API. Page 1 refreshes every " +
+    Math.round(ACTIONS_REFRESH_MS / 1000) +
+    "s; other pages load on demand inside the 60 requests per hour budget.";
+
+  function loadRuns(page, force) {
+    if (!repo || !el.pipelinesBody) {
+      return;
+    }
+    var target = page || 1;
+
+    if (!force && runsCache[target]) {
+      runsPage = target;
+      applyRunsPage(runsCache[target]);
+      setRunsNote(RUNS_NOTE);
+      return;
+    }
+
+    if (runsInFlight) {
       return;
     }
     if (Date.now() < runsBackoffUntil) {
-      if (el.pipelinesNote) {
-        el.pipelinesNote.textContent =
-          "GitHub API budget is low. Runs resume when the hourly window resets.";
-      }
+      setRunsNote("GitHub API budget is low. Runs resume when the hourly window resets.");
       scheduleRuns();
       return;
     }
+
     runsInFlight = true;
-    fetchRuns().then(function (runs) {
-      renderRuns(runs);
-      if (el.pipelinesNote) {
-        el.pipelinesNote.textContent =
-          "GitHub Actions runs, read from the public API. Polled every " +
-          Math.round(ACTIONS_REFRESH_MS / 1000) + "s.";
+    fetchRuns(target).then(function (result) {
+      var payload = { runs: result.runs, total: result.total, lastPage: result.lastPage };
+      var keys = Object.keys(runsCache);
+      if (keys.length >= MAX_CACHED_PAGES) {
+        runsCache = {};
       }
+      runsCache[target] = payload;
+      runsPage = target;
+      runsPageCount = result.lastPage;
+      runsTotal = result.total;
+      applyRunsPage(payload);
+      setRunsNote(RUNS_NOTE);
     }).catch(function (error) {
-      if (el.pipelinesNote) {
-        el.pipelinesNote.textContent = String(error.message) === "rate limited"
-          ? "GitHub API rate limit reached. Runs resume when the hourly window resets."
-          : "GitHub Actions runs unavailable. The event stream is unaffected.";
-      }
+      setRunsNote(String(error.message) === "rate limited"
+        ? "GitHub API rate limit reached. Runs resume when the hourly window resets."
+        : "GitHub Actions runs unavailable. The event stream is unaffected.");
     }).then(function () {
       runsInFlight = false;
       scheduleRuns();
     });
+  }
+
+  function goToPage(page) {
+    if (page < 1 || page > runsPageCount) {
+      return;
+    }
+    loadRuns(page, false);
   }
 
   function scheduleRuns() {
@@ -599,7 +678,26 @@
       runsTimer = null;
       return;
     }
-    runsTimer = window.setTimeout(loadRuns, ACTIONS_REFRESH_MS);
+    runsTimer = window.setTimeout(function () {
+      // Only page 1 is live. Deeper pages are history: refreshing them would spend
+      // the hourly budget on data that cannot change, so the poller idles there.
+      if (runsPage === 1) {
+        loadRuns(1, true);
+      } else {
+        scheduleRuns();
+      }
+    }, ACTIONS_REFRESH_MS);
+  }
+
+  if (el.pipelinesPrev) {
+    el.pipelinesPrev.addEventListener("click", function () {
+      goToPage(runsPage - 1);
+    });
+  }
+  if (el.pipelinesNext) {
+    el.pipelinesNext.addEventListener("click", function () {
+      goToPage(runsPage + 1);
+    });
   }
 
   if (el.liveToggle) {
@@ -619,10 +717,10 @@
       return;
     }
     load();
-    loadRuns();
+    loadRuns(runsPage, true);
   });
 
   setLiveButton();
   load();
-  loadRuns();
+  loadRuns(1, true);
 }());

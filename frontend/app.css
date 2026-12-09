@@ -407,6 +407,33 @@ ul {
   background: var(--text-tertiary);
 }
 
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--step-3);
+  margin-top: var(--step-4);
+  padding-top: var(--step-4);
+  border-top: 1px solid var(--hairline);
+}
+
+.pager__page {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.pager .button[disabled] {
+  border-color: var(--hairline);
+  color: var(--text-tertiary);
+  cursor: default;
+}
+
+.pager .button[disabled]:hover {
+  border-color: var(--hairline);
+  color: var(--text-tertiary);
+}
+
 /* Policy audit ----------------------------------------------------------- */
 
 .audit {

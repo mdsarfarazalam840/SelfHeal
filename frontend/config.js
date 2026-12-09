@@ -24,5 +24,5 @@ window.SELFHEAL_CONFIG = {
   // the Watch live window. No credential is shipped to the browser.
   GITHUB_REPO: "mdsarfarazalam840/SelfHeal",
   ACTIONS_REFRESH_MS: 90000,
-  ACTIONS_RUN_LIMIT: 12
+  ACTIONS_PAGE_SIZE: 10
 };
