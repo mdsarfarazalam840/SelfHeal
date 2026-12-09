@@ -129,6 +129,16 @@ jobs:
             endpoints/policy_audit.pipe \
             endpoints/stage_counts.pipe
 
+      # `tb auth login` persists the user token to .tinyb and validates it, which is
+      # the state `tb deploy` expects. Passing it only through TB_USER_TOKEN is not
+      # enough: the CLI's startup sync overwrites the env-provided user token with
+      # the workspace token context, and the release call then fails with
+      # "Forbidden: invalid user authentication".
+      - name: Log in with the user token
+        env:
+          TINYBIRD_HOST: ${{ secrets.TINYBIRD_HOST }}
+        run: tb auth login --host "$TINYBIRD_HOST" "$TB_USER_TOKEN"
+
       - name: Deploy (dry run)
         if: ${{ !inputs.apply }}
         run: tb deploy --dry-run
