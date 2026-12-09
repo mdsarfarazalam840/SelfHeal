@@ -4,6 +4,9 @@ DESCRIPTION >
     Policy audit: denials by environment and target, with denial rate. Used by the
     dashboard policy panel and by reviewers checking that production is protected.
 
+    Grouped by environment and target, ordered by denial count, capped at the 100
+    worst pairs. Covers all time, not the dashboard's selected range.
+
 NODE deduped_decisions
 SQL >
     SELECT
